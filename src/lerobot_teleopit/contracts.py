@@ -31,7 +31,7 @@ class ProtocolSpec:
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> ProtocolSpec:
-        document, digest = _read_spec("teleopit_policy_v1.json", path)
+        document, digest = _read_spec("policy.json", path)
         if document.get("protocol_version") != 1:
             raise ValueError("Only teleopit policy protocol_version=1 is supported")
         return cls(document=document, sha256=digest)
@@ -55,7 +55,7 @@ class ConversionSpec:
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> ConversionSpec:
-        document, digest = _read_spec("teleopit_v3_linkerhand_o6.json", path)
+        document, digest = _read_spec("conversion.json", path)
         hand = document.get("hand")
         if not isinstance(hand, dict):
             raise ValueError("Conversion specification is missing the hand object")

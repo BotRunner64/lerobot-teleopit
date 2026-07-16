@@ -109,9 +109,9 @@ lerobot-teleopit/
 ├── uv.lock
 ├── README.md
 ├── plan.md
-├── protocol/
-│   ├── teleopit_policy_v1.json
-│   └── conformance_v1.npz
+├── src/lerobot_teleopit/specs/
+│   ├── policy.json
+│   └── conversion.json
 ├── src/lerobot_teleopit/
 │   ├── __init__.py
 │   ├── data/
