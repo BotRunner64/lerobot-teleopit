@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lerobot-teleopit"
+version = "0.1.0"
+description = "Host-side LeRobot dataset and policy service for Teleopit"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "msgpack>=1.1,<2",
+  "numpy>=2.0,<3",
+  "pyzmq>=27,<28",
+]
+
+[project.optional-dependencies]
+dataset = [
+  "av>=15,<17",
+  "h5py>=3.12,<4",
+  "lerobot[dataset]==0.6.0",
+]
+train = [
+  "lerobot[training]==0.6.0",
+]
+dev = [
+  "pytest>=8.4,<10",
+  "ruff>=0.12,<1",
+]
+
+[project.scripts]
+teleopit-convert = "lerobot_teleopit.data.converter:main"
+teleopit-act-manifest = "lerobot_teleopit.policy.manifest:main"
+teleopit-policy-server = "lerobot_teleopit.server.policy_server:main"
+teleopit-validate = "lerobot_teleopit.data.validation:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lerobot_teleopit"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
