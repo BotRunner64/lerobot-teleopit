@@ -4,7 +4,7 @@ Teleopit 的主机侧 LeRobot 数据与策略服务。这个仓库负责：
 
 - 严格校验 Teleopit v3 HDF5/MP4 录制并直接转换为 LeRobot Dataset v3；
 - 将 36D 身体、12D LinkerHand O6 和 2D OpenNeck 动作编码为 canonical 50D 动作；
-- 通过带版本与 SHA-256 的 msgpack/ZeroMQ 协议提供 ReplayPolicy。
+- 通过 msgpack/ZeroMQ 协议提供 ReplayPolicy。
 
 它不依赖 Teleopit Python 包，也不发送电机命令。实时插值、限位、watchdog 和底层控制仍属于 Teleopit。
 
@@ -58,7 +58,7 @@ uv run teleopit-policy-server \
   --bind tcp://127.0.0.1:5555
 ```
 
-v1 只提供 `ping`、`describe`、`reset` 和 `get_action`，默认仅绑定 localhost，没有远程 `kill`。`reset` 建立唯一活动 session；`get_action` 要求该 session 内严格递增的 sequence id。
+服务只提供 `ping`、`describe`、`reset` 和 `get_action`，默认仅绑定 localhost，没有远程 `kill`。`reset` 建立唯一活动 session；`get_action` 要求该 session 内严格递增的 sequence id。
 
 ## ACT 训练与服务
 
@@ -92,7 +92,7 @@ uv run teleopit-policy-server \
   --bind tcp://127.0.0.1:5555
 ```
 
-ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHand closure 投影到 canonical `[0,1]`。它不会裁剪根、关节或 OpenNeck 值；硬件限位与 watchdog 仍由 Teleopit 执行。非有限值、错误签名、近零四元数、manifest/protocol hash 不匹配都会直接拒绝。
+ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHand closure 投影到 canonical `[0,1]`。它不会裁剪根、关节或 OpenNeck 值；硬件限位与 watchdog 仍由 Teleopit 执行。非有限值、错误签名、近零四元数或 manifest/checkpoint 不匹配都会直接拒绝。
 
 canonical action 为 `float32[50]`：
 
@@ -104,7 +104,7 @@ canonical action 为 `float32[50]`：
 [48:50]  OpenNeck yaw/pitch, physical degrees
 ```
 
-协议与 O6 转换标定位于 `src/lerobot_teleopit/specs/`，SHA-256 对规格文件的精确字节计算。任何语义修改都会改变协议或转换哈希。
+LinkerHand O6 标定位于 `src/lerobot_teleopit/hand_calibration.json`。网络消息结构由当前代码和协议测试直接定义；活跃开发期间，主机端与 Teleopit 端需要同步修改。
 
 ## 开发检查
 

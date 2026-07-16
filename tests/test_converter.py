@@ -127,6 +127,23 @@ def test_direct_v3_conversion_and_reload(tmp_path: Path, monkeypatch) -> None:
     assert report["episodes"] == 1
     assert report["frames"] == 2
     assert report["validation"]["status"] == "passed"
+    assert set(report) == {
+        "format",
+        "repo_id",
+        "source_root",
+        "output_root",
+        "source_schema_sha256",
+        "source_manifest_sha256",
+        "source_format",
+        "source_version",
+        "fps",
+        "episodes",
+        "frames",
+        "episode_reports",
+        "video_encoder",
+        "versions",
+        "validation",
+    }
     assert validate_dataset(root=output, repo_id="local/converter-test") == {
         "status": "passed",
         "episodes": 1,

@@ -9,7 +9,7 @@ the Teleopit low-level runtime running on the robot onboard computer.
 
 This repository must remain independent from the Teleopit Python environment.
 The two systems run on different machines, use different virtual environments,
-and integrate only through versioned data and network contracts.
+and integrate only through explicit data and tested network contracts.
 
 ### Required reference repositories
 
@@ -33,7 +33,7 @@ The system is intentionally split into two repositories and environments.
 Host workstation: lerobot-teleopit
   Teleopit HDF5 -> LeRobot v3 -> training -> checkpoint -> PolicyServer
                                       |
-                                      | versioned ZMQ protocol
+                                      | tested ZMQ protocol
                                       v
 Robot onboard: Teleopit
   camera/state -> PolicyClient -> action scheduler -> ReferenceTimeline
@@ -48,7 +48,7 @@ Robot onboard: Teleopit
 - Checkpoint and policy-manifest validation.
 - Host-side policy inference and replay servers.
 - LeRobot-specific preprocessing and postprocessing.
-- The host implementation of the versioned network protocol.
+- The host implementation of the network protocol.
 - Open-loop policy evaluation and protocol conformance tests.
 
 ### Teleopit owns
@@ -75,7 +75,7 @@ Robot onboard: Teleopit
   class names across the network.
 - Do not allow the host to send motor commands or bypass Teleopit safety logic.
 
-The contract between the repositories is semantic data plus a versioned wire
+The contract between the repositories is semantic data plus a tested wire
 protocol, not a shared Python runtime.
 
 ## 3. Environment Requirements
@@ -109,11 +109,10 @@ lerobot-teleopit/
 ├── uv.lock
 ├── README.md
 ├── plan.md
-├── src/lerobot_teleopit/specs/
-│   ├── policy.json
-│   └── conversion.json
 ├── src/lerobot_teleopit/
 │   ├── __init__.py
+│   ├── hand_calibration.json
+│   ├── hand_calibration.py
 │   ├── data/
 │   │   ├── source_schema.py
 │   │   ├── action_codec.py
@@ -203,10 +202,10 @@ Canonical training features:
 | `action` | 50 | float32 | Episode-local body reference plus hands and neck |
 | `task` | string | string | Natural-language task from `episodes.jsonl` |
 
-Do not add `observation.mode` in v1. The initial episodes are used as MOCAP
+Do not add `observation.mode` to the current dataset. The initial episodes are used as MOCAP
 demonstrations, while deployment mode remains an onboard state-machine concern.
 
-### Action layout: `teleopit-g1-reference-v1`
+### Action layout: `teleopit-g1-reference`
 
 ```text
 action[0:3]    local root position: x, y, absolute z
@@ -216,7 +215,7 @@ action[36:48]  normalized LinkerHand commands, left 6 then right 6
 action[48:50]  OpenNeck yaw and pitch in physical degrees
 ```
 
-This layout is immutable after protocol v1 is released.
+Changes to this layout must be made in the host and Teleopit repositories together.
 
 ### Episode-local root transform
 
@@ -259,7 +258,7 @@ Semantics:
 
 - `0.0` means fully open.
 - `1.0` means fully closed.
-- Use the open/close poses in the checked-in, hashed conversion specification.
+- Use the open/close poses in the bundled `hand_calibration.json`.
   The converter must not import Teleopit or read a live Teleopit config.
 - Reject values outside the expected range beyond a small documented numerical
   tolerance; do not silently reinterpret an incompatible hand configuration.
@@ -280,7 +279,7 @@ The converter must:
 4. Decode MP4 frames as RGB uint8.
 5. Require exact HDF5/video frame-count equality.
 6. Validate shapes, dtypes, finiteness, and quaternion norms for every frame.
-7. Apply the v1 localization and hand codec.
+7. Apply the localization and hand codec.
 8. Call the official LeRobot v3 writer APIs.
 9. Save each episode once and call `finalize()` once after all episodes.
 10. Reopen the completed dataset through `LeRobotDataset` and iterate it.
@@ -303,8 +302,7 @@ Safety and reproducibility rules:
 - Refuse a non-empty output directory unless `--force` is explicitly provided.
 - `--force` may only remove/recreate the selected output dataset root.
 - Write a machine-readable conversion report with source paths, source schema
-  hash, protocol hash, episode counts, frame counts, anchors, and validation
-  results.
+  hash, episode counts, frame counts, anchors, and validation results.
 - Record the exact LeRobot and repository versions used for conversion.
 
 ### Required round-trip test
@@ -358,12 +356,9 @@ Every deployable checkpoint directory must include `policy_manifest.json`:
 ```json
 {
   "format": "lerobot-teleopit-policy-manifest",
-  "manifest_version": 1,
-  "protocol_version": 1,
-  "protocol_sha256": "...",
-  "observation_schema": "teleopit-g1-state-v1",
+  "observation_schema": "teleopit-g1-state",
   "observation_dim": 68,
-  "action_schema": "teleopit-g1-reference-v1",
+  "action_schema": "teleopit-g1-reference",
   "action_dim": 50,
   "dataset_repo_id": "local/teleopit_v3",
   "dataset_fps": 30,
@@ -378,7 +373,7 @@ Every deployable checkpoint directory must include `policy_manifest.json`:
 The server must reject a checkpoint whose processor/model signature conflicts
 with this manifest.
 
-## 9. Network Protocol v1
+## 9. Network Protocol
 
 Use ZeroMQ over TCP with msgpack-compatible typed payloads. NumPy arrays must be
 serialized without pickle. JPEG image bytes may be embedded directly.
@@ -400,8 +395,6 @@ Do not expose a remote `kill` endpoint.
 ### `describe` response
 
 ```text
-protocol_version
-protocol_sha256
 observation_schema
 observation_dim
 action_schema
@@ -418,8 +411,6 @@ Teleopit must refuse `POLICY` mode if the description is incompatible.
 ### Observation request
 
 ```text
-protocol_version: int
-protocol_sha256: string
 session_id: string
 sequence_id: int64
 onboard_monotonic_timestamp_ns: int64
@@ -439,8 +430,6 @@ rotated by the host.
 ### Action response
 
 ```text
-protocol_version: int
-protocol_sha256: string
 session_id: string
 source_sequence_id: int64
 source_onboard_monotonic_timestamp_ns: int64
@@ -470,14 +459,14 @@ is not a wire-protocol horizon.
 
 ### Transport behavior
 
-- A synchronous REP server is acceptable for v1.
+- A synchronous REP server is acceptable for the current implementation.
 - The onboard Teleopit client must call it from a background worker so the robot
   control loop never blocks on network/model inference.
 - The onboard observation and result queues must be latest-only with capacity 1.
 - A timed-out REQ socket must be recreated before the next request.
-- Payload and response size limits must be configured and validated.
-- Bind addresses, ports, timeouts, and optional authentication must be config,
-  not hard-coded constants.
+- Payload and response size limits must be validated.
+- Bind addresses, ports, timeouts, and optional authentication must remain runtime
+  configuration.
 
 ## 10. Host Policy Service
 
@@ -587,7 +576,7 @@ The host must never be trusted as the final safety boundary.
 - LinkerHand normalization/inverse normalization.
 - Action layout and exact dimensions.
 - Protocol serialization of arrays, JPEG bytes, and metadata.
-- Protocol version/hash mismatch behavior.
+- Protocol envelope and field mismatch behavior.
 - Policy manifest validation.
 
 ### Dataset tests
@@ -604,16 +593,16 @@ The host must never be trusted as the final safety boundary.
 
 - Mock policy ping/describe/reset/get_action round-trip.
 - Timeout and malformed-request behavior.
-- Wrong session and protocol version behavior.
+- Wrong session and malformed envelope behavior.
 - ReplayPolicy deterministic chunks.
 - ACT smoke inference with a small/local test checkpoint where available.
 - The server remains responsive after a failed request.
 
 ### Cross-repository conformance
 
-`protocol/conformance_v1.npz` must contain golden observation, serialized message,
-action chunk, and expected validation results. Both repositories must run their
-own implementation against the same vectors and protocol SHA-256.
+Both repositories must cover the same request envelope, observation, description,
+action response, and error shapes in their protocol tests. During active development,
+wire changes must update both repositories together.
 
 ### End-to-end gates
 
@@ -629,7 +618,7 @@ own implementation against the same vectors and protocol SHA-256.
 
 ## 13. Acceptance Criteria
 
-The first release is complete only when all of the following are true:
+The initial integration is complete only when all of the following are true:
 
 - The host environment installs from its lockfile without installing Teleopit.
 - The Teleopit onboard environment runs without installing LeRobot or this repo.
@@ -637,7 +626,7 @@ The first release is complete only when all of the following are true:
   dataset, assuming the source has not changed.
 - Full-frame source/action round-trip validation passes.
 - `ReplayPolicy` can serve the converted dataset to a Teleopit client.
-- Protocol version/hash/schema mismatches fail before `POLICY` motion starts.
+- Policy description/schema mismatches fail before `POLICY` motion starts.
 - ACT training produces a checkpoint with a valid `policy_manifest.json`.
 - ACT inference returns finite physical action chunks of shape `[T, 50]`.
 - Teleopit consumes body references only through its existing motion tracker.
@@ -645,8 +634,8 @@ The first release is complete only when all of the following are true:
   controlled fallback without blocking the low-level control loop.
 - Tests document and cover every data/action slice and protocol field.
 
-Policy task quality is explicitly not an acceptance criterion for the first
-release. The goal is a correct, reproducible, safe end-to-end integration.
+Policy task quality is explicitly not an acceptance criterion for the initial
+integration. The goal is a correct, reproducible, safe end-to-end integration.
 
 ## 14. Development Rules
 
@@ -675,10 +664,10 @@ release. The goal is a correct, reproducible, safe end-to-end integration.
 - Create the Python 3.12 `uv` project and lock LeRobot 0.6.0.
 - Verify a small Dataset v3 create/write/finalize/reload cycle.
 
-### Milestone 1: Domain contract and protocol draft
+### Milestone 1: Domain contract and protocol
 
 - Implement the source schema contract, localization, and 50D action codec.
-- Draft protocol v1 JSON plus serializer/session conformance tests.
+- Implement serializer/session conformance tests.
 - Implement typed messages, serializer, validation, and mock server tests.
 
 ### Milestone 2: Dataset v3 conversion
@@ -686,8 +675,8 @@ release. The goal is a correct, reproducible, safe end-to-end integration.
 - Implement direct LeRobot v3 writer.
 - Add full round-trip and dataset reload validation.
 - Convert the initial five-episode dataset and generate a report.
-- Freeze protocol v1 only after conversion and ReplayPolicy agree on the exact
-  action, state, ndarray, envelope, error, and hash rules.
+- Keep the host and Teleopit implementations aligned on the action, state,
+  ndarray, envelope, and error rules.
 
 ### Milestone 3: Replay deployment
 

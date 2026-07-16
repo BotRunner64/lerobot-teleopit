@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lerobot_teleopit.contracts import ConversionSpec
+from lerobot_teleopit.hand_calibration import HandCalibration
 
 BODY_ACTION_DIM = 36
 STATE_DIM = 68
@@ -148,14 +148,14 @@ def delocalize_body_actions(local_actions: object, anchor: EpisodeAnchor) -> np.
     return body.astype(np.float32)
 
 
-def normalize_hand_actions(raw_commands: object, spec: ConversionSpec) -> np.ndarray:
+def normalize_hand_actions(raw_commands: object, calibration: HandCalibration) -> np.ndarray:
     commands = _matrix("action.hand", raw_commands, 12)
-    opened = np.tile(np.asarray(spec.open_raw, dtype=np.float64), 2)
-    closed = np.tile(np.asarray(spec.close_raw, dtype=np.float64), 2)
+    opened = np.tile(np.asarray(calibration.open_raw, dtype=np.float64), 2)
+    closed = np.tile(np.asarray(calibration.close_raw, dtype=np.float64), 2)
     closure = (opened - commands) / (opened - closed)
     minimum = float(np.min(closure))
     maximum = float(np.max(closure))
-    if minimum < -spec.range_tolerance or maximum > 1.0 + spec.range_tolerance:
+    if minimum < -calibration.range_tolerance or maximum > 1.0 + calibration.range_tolerance:
         raise ValueError(
             "action.hand is outside the configured open/close range: "
             f"closure range [{minimum:.6g}, {maximum:.6g}]"
@@ -163,12 +163,12 @@ def normalize_hand_actions(raw_commands: object, spec: ConversionSpec) -> np.nda
     return np.clip(closure, 0.0, 1.0).astype(np.float32)
 
 
-def denormalize_hand_actions(closures: object, spec: ConversionSpec) -> np.ndarray:
+def denormalize_hand_actions(closures: object, calibration: HandCalibration) -> np.ndarray:
     closure = _matrix("canonical hand closure", closures, 12)
     if float(np.min(closure)) < 0.0 or float(np.max(closure)) > 1.0:
         raise ValueError("canonical hand closure values must be within [0, 1]")
-    opened = np.tile(np.asarray(spec.open_raw, dtype=np.float64), 2)
-    closed = np.tile(np.asarray(spec.close_raw, dtype=np.float64), 2)
+    opened = np.tile(np.asarray(calibration.open_raw, dtype=np.float64), 2)
+    closed = np.tile(np.asarray(calibration.close_raw, dtype=np.float64), 2)
     return (opened - closure * (opened - closed)).astype(np.float32)
 
 
@@ -176,10 +176,10 @@ def encode_canonical_actions(
     localized_body: object,
     raw_hand: object,
     neck_degrees: object,
-    spec: ConversionSpec,
+    calibration: HandCalibration,
 ) -> np.ndarray:
     body = _matrix("localized action", localized_body, BODY_ACTION_DIM)
-    hand = normalize_hand_actions(raw_hand, spec)
+    hand = normalize_hand_actions(raw_hand, calibration)
     neck = _matrix("action.neck", neck_degrees, 2)
     if not (len(body) == len(hand) == len(neck)):
         raise ValueError(
@@ -193,11 +193,11 @@ def encode_canonical_actions(
 def decode_canonical_actions(
     canonical_actions: object,
     anchor: EpisodeAnchor,
-    spec: ConversionSpec,
+    calibration: HandCalibration,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     canonical = validate_canonical_actions(canonical_actions)
     body = delocalize_body_actions(canonical[:, :36], anchor)
-    hand = denormalize_hand_actions(canonical[:, 36:48], spec)
+    hand = denormalize_hand_actions(canonical[:, 36:48], calibration)
     return body, hand, canonical[:, 48:50].copy()
 
 

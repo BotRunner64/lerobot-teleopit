@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 
-from lerobot_teleopit.contracts import ConversionSpec, ProtocolSpec
 from lerobot_teleopit.data.converter import IMAGE_KEY, REPORT_FILENAME, _lerobot_types, _to_numpy
 
 
@@ -23,15 +22,6 @@ def validate_dataset(*, root: str | Path, repo_id: str) -> dict[str, int | str]:
     expected_fps = int(report["fps"])
     if report.get("repo_id") != repo_id:
         raise ValueError(f"Report repo_id {report.get('repo_id')!r} != {repo_id!r}")
-    if report.get("protocol_sha256") != ProtocolSpec.load().sha256:
-        raise ValueError(
-            "Conversion report protocol hash does not match the checked-in protocol spec"
-        )
-    if report.get("conversion_spec_sha256") != ConversionSpec.load().sha256:
-        raise ValueError(
-            "Conversion report conversion hash does not match the checked-in conversion spec"
-        )
-
     LeRobotDataset, _ = _lerobot_types()
     dataset = LeRobotDataset(
         repo_id=repo_id,

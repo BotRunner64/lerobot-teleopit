@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from lerobot_teleopit.contracts import ConversionSpec
 from lerobot_teleopit.data.source_schema import IMAGE_KEY, SourceDataset
 
 
@@ -75,7 +74,7 @@ def _write_source(root: Path) -> None:
 
 def test_loads_strict_committed_source(tmp_path: Path) -> None:
     _write_source(tmp_path)
-    source = SourceDataset.load(tmp_path, ConversionSpec.load())
+    source = SourceDataset.load(tmp_path)
     assert source.total_frames == 3
     assert source.episodes[0].task == "pick up cup"
 
@@ -86,11 +85,11 @@ def test_rejects_missing_required_feature(tmp_path: Path) -> None:
     del schema["features"]["action.hand"]  # type: ignore[index]
     (tmp_path / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
     with pytest.raises(ValueError, match="feature set mismatch"):
-        SourceDataset.load(tmp_path, ConversionSpec.load())
+        SourceDataset.load(tmp_path)
 
 
 def test_rejects_uncommitted_episode_file(tmp_path: Path) -> None:
     _write_source(tmp_path)
     (tmp_path / "data" / "episode_000001.h5").touch()
     with pytest.raises(ValueError, match="do not match episodes.jsonl"):
-        SourceDataset.load(tmp_path, ConversionSpec.load())
+        SourceDataset.load(tmp_path)

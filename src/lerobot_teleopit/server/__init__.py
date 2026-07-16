@@ -1,1 +1,1 @@
-"""Versioned ZeroMQ policy service."""
+"""ZeroMQ policy service."""

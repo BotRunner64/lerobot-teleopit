@@ -3,13 +3,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from lerobot_teleopit.contracts import ConversionSpec
 from lerobot_teleopit.data.action_codec import (
     decode_canonical_actions,
     encode_canonical_actions,
     localize_episode,
     quaternion_angular_error,
 )
+from lerobot_teleopit.hand_calibration import HandCalibration
 
 
 def _yaw_quaternion(yaw: float) -> np.ndarray:
@@ -29,9 +29,9 @@ def _episode() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     state[:, 62:65] = [0.1, 0.2, 0.3]
     state[:, 65:68] = [0.0, 0.0, -1.0]
 
-    spec = ConversionSpec.load()
-    opened = np.tile(np.asarray(spec.open_raw, dtype=np.float32), 2)
-    closed = np.tile(np.asarray(spec.close_raw, dtype=np.float32), 2)
+    calibration = HandCalibration.load()
+    opened = np.tile(np.asarray(calibration.open_raw, dtype=np.float32), 2)
+    closed = np.tile(np.asarray(calibration.close_raw, dtype=np.float32), 2)
     closure = np.array([[0.0] * 12, [0.5] * 12, [1.0] * 12], dtype=np.float32)
     hand = opened - closure * (opened - closed)
     neck = np.array([[-10.0, 2.0], [5.0, 20.0], [17.5, 35.0]], dtype=np.float32)
@@ -40,11 +40,13 @@ def _episode() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
 
 def test_episode_round_trip_preserves_physical_actions() -> None:
     body, state, hand, neck = _episode()
-    spec = ConversionSpec.load()
+    calibration = HandCalibration.load()
 
     local_body, local_state, anchor = localize_episode(body, state)
-    canonical = encode_canonical_actions(local_body, hand, neck, spec)
-    decoded_body, decoded_hand, decoded_neck = decode_canonical_actions(canonical, anchor, spec)
+    canonical = encode_canonical_actions(local_body, hand, neck, calibration)
+    decoded_body, decoded_hand, decoded_neck = decode_canonical_actions(
+        canonical, anchor, calibration
+    )
 
     assert canonical.shape == (3, 50)
     assert canonical.dtype == np.float32
@@ -64,7 +66,7 @@ def test_hand_outside_calibration_range_is_rejected() -> None:
     local_body, _, _ = localize_episode(body, state)
     hand[0, 0] = 251.0
     with pytest.raises(ValueError, match="outside the configured open/close range"):
-        encode_canonical_actions(local_body, hand, neck, ConversionSpec.load())
+        encode_canonical_actions(local_body, hand, neck, HandCalibration.load())
 
 
 def test_near_zero_quaternion_is_rejected() -> None:

@@ -10,11 +10,22 @@ from typing import Any
 
 import numpy as np
 
-from lerobot_teleopit.contracts import ProtocolSpec
 from lerobot_teleopit.data.action_codec import validate_canonical_actions
-from lerobot_teleopit.policy.base import Policy, PolicyDescription, PolicyError
+from lerobot_teleopit.policy.base import (
+    ACTION_DIM,
+    ACTION_SCHEMA,
+    DATASET_FPS,
+    MAX_ACTION_HORIZON,
+    OBSERVATION_DIM,
+    OBSERVATION_SCHEMA,
+    Policy,
+    PolicyDescription,
+    PolicyError,
+)
 from lerobot_teleopit.policy.replay_policy import ReplayPolicy
 from lerobot_teleopit.server.messages import (
+    MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES,
     parse_envelope,
     parse_observation,
     parse_reset,
@@ -33,8 +44,7 @@ LOGGER = logging.getLogger(__name__)
 class PolicyService:
     """Pure request/reply handler; transport loops are deliberately kept outside."""
 
-    def __init__(self, policy: Policy, spec: ProtocolSpec | None = None) -> None:
-        self.spec = spec or ProtocolSpec.load()
+    def __init__(self, policy: Policy) -> None:
         self.policy = policy
         self.description = policy.describe()
         self._validate_description(self.description)
@@ -46,8 +56,8 @@ class PolicyService:
     def handle(self, payload: bytes) -> bytes:
         endpoint = "unknown"
         try:
-            message = unpack_message(payload, max_bytes=self.spec.limits["max_request_bytes"])
-            envelope = parse_envelope(message, self.spec)
+            message = unpack_message(payload, max_bytes=MAX_REQUEST_BYTES)
+            envelope = parse_envelope(message)
             endpoint = envelope.endpoint
             data = self._dispatch(endpoint, envelope.data)
             reply = self._success(endpoint, data)
@@ -58,7 +68,7 @@ class PolicyService:
         except Exception:
             LOGGER.exception("Unhandled policy service failure for endpoint=%s", endpoint)
             reply = self._error(endpoint, "internal_error", "The host policy service failed")
-        return pack_message(reply, max_bytes=self.spec.limits["max_response_bytes"])
+        return pack_message(reply, max_bytes=MAX_RESPONSE_BYTES)
 
     def _dispatch(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
         if endpoint == "ping":
@@ -66,12 +76,9 @@ class PolicyService:
             return {"ready": self.description.ready}
         if endpoint == "describe":
             require_empty_data(data, endpoint=endpoint)
-            return self.description.to_dict(
-                protocol_version=self.spec.version,
-                protocol_sha256=self.spec.sha256,
-            )
+            return self.description.to_dict()
         if endpoint == "reset":
-            session_id, task = parse_reset(data, self.spec)
+            session_id, task = parse_reset(data)
             self.policy.reset(session_id, task)
             self._active_session_id = session_id
             self._active_task = task
@@ -79,7 +86,7 @@ class PolicyService:
             self._last_action_quaternion = None
             return {"session_id": session_id, "reset": True}
         if endpoint == "get_action":
-            observation = parse_observation(data, self.spec)
+            observation = parse_observation(data)
             if self._active_session_id is None:
                 raise ProtocolError("session_required", "reset must establish a session first")
             if observation.session_id != self._active_session_id:
@@ -133,7 +140,7 @@ class PolicyService:
                 "Policy action horizon must be in "
                 f"[1, {self.description.max_action_horizon}], got {len(actions)}",
             )
-        if len(actions) > self.spec.limits["max_action_horizon"]:
+        if len(actions) > MAX_ACTION_HORIZON:
             raise ProtocolError(
                 "invalid_policy_output",
                 f"Policy returned {len(actions)} actions, exceeding the protocol limit",
@@ -146,11 +153,11 @@ class PolicyService:
 
     def _validate_description(self, description: PolicyDescription) -> None:
         expected = {
-            "observation_schema": "teleopit-g1-state-v1",
-            "observation_dim": 68,
-            "action_schema": "teleopit-g1-reference-v1",
-            "action_dim": 50,
-            "dataset_fps": 30,
+            "observation_schema": OBSERVATION_SCHEMA,
+            "observation_dim": OBSERVATION_DIM,
+            "action_schema": ACTION_SCHEMA,
+            "action_dim": ACTION_DIM,
+            "dataset_fps": DATASET_FPS,
         }
         for field, expected_value in expected.items():
             actual = getattr(description, field)
@@ -160,16 +167,14 @@ class PolicyService:
                 )
         if not description.policy_id or not description.policy_type:
             raise ValueError("Policy type and id must be non-empty")
-        if not 1 <= description.max_action_horizon <= self.spec.limits["max_action_horizon"]:
+        if not 1 <= description.max_action_horizon <= MAX_ACTION_HORIZON:
             raise ValueError(
                 "Policy max_action_horizon must be within the protocol limit "
-                f"{self.spec.limits['max_action_horizon']}"
+                f"{MAX_ACTION_HORIZON}"
             )
 
     def _success(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
         return {
-            "protocol_version": self.spec.version,
-            "protocol_sha256": self.spec.sha256,
             "endpoint": endpoint,
             "ok": True,
             "data": data,
@@ -177,8 +182,6 @@ class PolicyService:
 
     def _error(self, endpoint: str, code: str, message: str) -> dict[str, Any]:
         return {
-            "protocol_version": self.spec.version,
-            "protocol_sha256": self.spec.sha256,
             "endpoint": endpoint,
             "ok": False,
             "error": {"code": code, "message": message},
@@ -204,7 +207,7 @@ class PolicyServer:
         socket.setsockopt(zmq.LINGER, 0)
         socket.setsockopt(zmq.RCVHWM, 1)
         socket.setsockopt(zmq.SNDHWM, 1)
-        socket.setsockopt(zmq.MAXMSGSIZE, self.service.spec.limits["max_request_bytes"])
+        socket.setsockopt(zmq.MAXMSGSIZE, MAX_REQUEST_BYTES)
         socket.bind(self.bind)
         LOGGER.info("Policy server listening on %s", self.bind)
         try:
@@ -229,7 +232,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--bind", default="tcp://127.0.0.1:5555")
-    parser.add_argument("--protocol-spec", type=Path)
     parser.add_argument("--log-level", default="INFO")
     return parser
 
@@ -241,7 +243,6 @@ def main() -> None:
         level=getattr(logging, args.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    spec = ProtocolSpec.load(args.protocol_spec)
     if args.backend == "replay":
         if args.dataset_root is None or args.repo_id is None:
             parser.error("replay backend requires --dataset-root and --repo-id")
@@ -260,9 +261,8 @@ def main() -> None:
         policy = LeRobotPolicy(
             args.checkpoint,
             device=args.device,
-            protocol_spec=spec,
         )
-    PolicyServer(PolicyService(policy, spec), bind=args.bind).run()
+    PolicyServer(PolicyService(policy), bind=args.bind).run()
 
 
 if __name__ == "__main__":

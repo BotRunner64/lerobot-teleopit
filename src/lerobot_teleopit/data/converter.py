@@ -17,7 +17,6 @@ from typing import Any
 
 import numpy as np
 
-from lerobot_teleopit.contracts import ConversionSpec, ProtocolSpec
 from lerobot_teleopit.data.action_codec import (
     EpisodeAnchor,
     decode_canonical_actions,
@@ -26,6 +25,7 @@ from lerobot_teleopit.data.action_codec import (
     quaternion_angular_error,
 )
 from lerobot_teleopit.data.source_schema import IMAGE_KEY, SourceDataset, SourceEpisode
+from lerobot_teleopit.hand_calibration import HandCalibration
 
 LOGGER = logging.getLogger(__name__)
 REPORT_FILENAME = "teleopit_conversion.json"
@@ -51,14 +51,11 @@ def convert_dataset(
     output_root: str | Path,
     repo_id: str,
     force: bool = False,
-    conversion_spec_path: str | Path | None = None,
-    protocol_spec_path: str | Path | None = None,
 ) -> dict[str, Any]:
     if not repo_id or "/" not in repo_id:
         raise ValueError("repo_id must have the stable form '<owner>/<dataset>'")
-    conversion_spec = ConversionSpec.load(conversion_spec_path)
-    protocol_spec = ProtocolSpec.load(protocol_spec_path)
-    source = SourceDataset.load(source_root, conversion_spec)
+    hand_calibration = HandCalibration.load()
+    source = SourceDataset.load(source_root)
     output = Path(output_root).expanduser().resolve()
     _prepare_output(source.root, output, force=force)
 
@@ -68,7 +65,7 @@ def convert_dataset(
         source.total_frames,
     )
     prepared = [
-        _prepare_episode(episode, fps=source.fps, conversion_spec=conversion_spec)
+        _prepare_episode(episode, fps=source.fps, hand_calibration=hand_calibration)
         for episode in source.episodes
     ]
     for episode in prepared:
@@ -136,8 +133,6 @@ def convert_dataset(
         source=source,
         output=output,
         repo_id=repo_id,
-        conversion_spec=conversion_spec,
-        protocol_spec=protocol_spec,
         prepared=prepared,
         validation=validation,
     )
@@ -170,7 +165,7 @@ def _prepare_episode(
     episode: SourceEpisode,
     *,
     fps: int,
-    conversion_spec: ConversionSpec,
+    hand_calibration: HandCalibration,
 ) -> PreparedEpisode:
     try:
         import h5py
@@ -228,12 +223,12 @@ def _prepare_episode(
         local_body,
         arrays["action.hand"],
         arrays["action.neck"],
-        conversion_spec,
+        hand_calibration,
     )
     _validate_round_trip(
         canonical=canonical,
         anchor=anchor,
-        conversion_spec=conversion_spec,
+        hand_calibration=hand_calibration,
         source_body=arrays["action"],
         source_hand=arrays["action.hand"],
         source_neck=arrays["action.neck"],
@@ -267,13 +262,13 @@ def _validate_round_trip(
     *,
     canonical: np.ndarray,
     anchor: EpisodeAnchor,
-    conversion_spec: ConversionSpec,
+    hand_calibration: HandCalibration,
     source_body: np.ndarray,
     source_hand: np.ndarray,
     source_neck: np.ndarray,
     episode: SourceEpisode,
 ) -> None:
-    body, hand, neck = decode_canonical_actions(canonical, anchor, conversion_spec)
+    body, hand, neck = decode_canonical_actions(canonical, anchor, hand_calibration)
     body_columns = np.r_[0:3, 7:36]
     if not np.allclose(
         body[:, body_columns],
@@ -454,22 +449,16 @@ def _conversion_report(
     source: SourceDataset,
     output: Path,
     repo_id: str,
-    conversion_spec: ConversionSpec,
-    protocol_spec: ProtocolSpec,
     prepared: list[PreparedEpisode],
     validation: dict[str, object],
 ) -> dict[str, Any]:
     return {
         "format": "lerobot-teleopit-conversion-report",
-        "version": 1,
         "repo_id": repo_id,
         "source_root": str(source.root),
         "output_root": str(output),
         "source_schema_sha256": _file_sha256(source.schema_path),
         "source_manifest_sha256": _file_sha256(source.manifest_path),
-        "conversion_spec_sha256": conversion_spec.sha256,
-        "protocol_sha256": protocol_spec.sha256,
-        "protocol_version": protocol_spec.version,
         "source_format": source.schema["format"],
         "source_version": source.schema["version"],
         "fps": source.fps,
@@ -537,8 +526,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repo-id", required=True)
     parser.add_argument("--force", action="store_true")
-    parser.add_argument("--conversion-spec", type=Path)
-    parser.add_argument("--protocol-spec", type=Path)
     parser.add_argument("--log-level", default="INFO")
     return parser
 
@@ -554,8 +541,6 @@ def main() -> None:
         output_root=args.output,
         repo_id=args.repo_id,
         force=args.force,
-        conversion_spec_path=args.conversion_spec,
-        protocol_spec_path=args.protocol_spec,
     )
     print(
         f"Converted {report['episodes']} episodes / {report['frames']} frames "

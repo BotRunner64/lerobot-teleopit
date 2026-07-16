@@ -1,4 +1,4 @@
-"""Deployable policy manifest tied to the protocol and model signature."""
+"""Deployable policy manifest tied to an ACT checkpoint signature."""
 
 from __future__ import annotations
 
@@ -9,7 +9,14 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-from lerobot_teleopit.contracts import ProtocolSpec
+from lerobot_teleopit.policy.base import (
+    ACTION_DIM,
+    ACTION_SCHEMA,
+    DATASET_FPS,
+    MAX_ACTION_HORIZON,
+    OBSERVATION_DIM,
+    OBSERVATION_SCHEMA,
+)
 
 MANIFEST_FILENAME = "policy_manifest.json"
 EXPECTED_CHECKPOINT_FILES = {
@@ -20,9 +27,6 @@ EXPECTED_CHECKPOINT_FILES = {
 }
 MANIFEST_FIELDS = {
     "format",
-    "manifest_version",
-    "protocol_version",
-    "protocol_sha256",
     "observation_schema",
     "observation_dim",
     "action_schema",
@@ -39,26 +43,20 @@ MANIFEST_FIELDS = {
 
 @dataclass(frozen=True)
 class PolicyManifest:
-    protocol_version: int
-    protocol_sha256: str
     dataset_repo_id: str
     chunk_size: int
     n_action_steps: int
     checkpoint_id: str
     lerobot_version: str
-    observation_schema: str = "teleopit-g1-state-v1"
-    observation_dim: int = 68
-    action_schema: str = "teleopit-g1-reference-v1"
-    action_dim: int = 50
-    dataset_fps: int = 30
+    observation_schema: str = OBSERVATION_SCHEMA
+    observation_dim: int = OBSERVATION_DIM
+    action_schema: str = ACTION_SCHEMA
+    action_dim: int = ACTION_DIM
+    dataset_fps: int = DATASET_FPS
     policy_type: str = "act"
 
     @classmethod
-    def load(
-        cls,
-        checkpoint: str | Path,
-        protocol_spec: ProtocolSpec | None = None,
-    ) -> PolicyManifest:
+    def load(cls, checkpoint: str | Path) -> PolicyManifest:
         root = _checkpoint_root(checkpoint)
         path = root / MANIFEST_FILENAME
         if not path.is_file():
@@ -72,11 +70,7 @@ class PolicyManifest:
             raise ValueError(f"Policy manifest fields mismatch: missing={missing}, extra={extra}")
         if document["format"] != "lerobot-teleopit-policy-manifest":
             raise ValueError("Unsupported policy manifest format")
-        if _integer(document["manifest_version"], "manifest_version") != 1:
-            raise ValueError("Only policy manifest version 1 is supported")
         manifest = cls(
-            protocol_version=_integer(document["protocol_version"], "protocol_version"),
-            protocol_sha256=_string(document["protocol_sha256"], "protocol_sha256"),
             observation_schema=_string(document["observation_schema"], "observation_schema"),
             observation_dim=_integer(document["observation_dim"], "observation_dim"),
             action_schema=_string(document["action_schema"], "action_schema"),
@@ -89,7 +83,7 @@ class PolicyManifest:
             checkpoint_id=_string(document["checkpoint_id"], "checkpoint_id"),
             lerobot_version=_string(document["lerobot_version"], "lerobot_version"),
         )
-        manifest.validate(root, protocol_spec or ProtocolSpec.load())
+        manifest.validate(root)
         return manifest
 
     @classmethod
@@ -99,33 +93,27 @@ class PolicyManifest:
         *,
         checkpoint_id: str,
         dataset_repo_id: str,
-        protocol_spec: ProtocolSpec | None = None,
     ) -> PolicyManifest:
         root = _checkpoint_root(checkpoint)
-        spec = protocol_spec or ProtocolSpec.load()
         config = _validate_checkpoint_files(root)
         manifest = cls(
-            protocol_version=spec.version,
-            protocol_sha256=spec.sha256,
             dataset_repo_id=_string(dataset_repo_id, "dataset_repo_id"),
             chunk_size=_integer(config.get("chunk_size"), "config.chunk_size"),
             n_action_steps=_integer(config.get("n_action_steps"), "config.n_action_steps"),
             checkpoint_id=_string(checkpoint_id, "checkpoint_id"),
             lerobot_version=_installed_lerobot_version(),
         )
-        manifest.validate(root, spec)
+        manifest.validate(root)
         return manifest
 
-    def validate(self, checkpoint: Path, protocol_spec: ProtocolSpec) -> None:
+    def validate(self, checkpoint: Path) -> None:
         config = _validate_checkpoint_files(checkpoint)
         expected = {
-            "protocol_version": protocol_spec.version,
-            "protocol_sha256": protocol_spec.sha256,
-            "observation_schema": "teleopit-g1-state-v1",
-            "observation_dim": 68,
-            "action_schema": "teleopit-g1-reference-v1",
-            "action_dim": 50,
-            "dataset_fps": 30,
+            "observation_schema": OBSERVATION_SCHEMA,
+            "observation_dim": OBSERVATION_DIM,
+            "action_schema": ACTION_SCHEMA,
+            "action_dim": ACTION_DIM,
+            "dataset_fps": DATASET_FPS,
             "policy_type": "act",
             "lerobot_version": _installed_lerobot_version(),
         }
@@ -137,10 +125,8 @@ class PolicyManifest:
                 )
         if "/" not in self.dataset_repo_id:
             raise ValueError("dataset_repo_id must have the form '<owner>/<dataset>'")
-        if not 1 <= self.chunk_size <= protocol_spec.limits["max_action_horizon"]:
-            raise ValueError(
-                f"chunk_size must be in [1, {protocol_spec.limits['max_action_horizon']}]"
-            )
+        if not 1 <= self.chunk_size <= MAX_ACTION_HORIZON:
+            raise ValueError(f"chunk_size must be in [1, {MAX_ACTION_HORIZON}]")
         if not 1 <= self.n_action_steps <= self.chunk_size:
             raise ValueError("n_action_steps must be in [1, chunk_size]")
         if config.get("chunk_size") != self.chunk_size:
@@ -166,9 +152,6 @@ class PolicyManifest:
     def to_dict(self) -> dict[str, object]:
         return {
             "format": "lerobot-teleopit-policy-manifest",
-            "manifest_version": 1,
-            "protocol_version": self.protocol_version,
-            "protocol_sha256": self.protocol_sha256,
             "observation_schema": self.observation_schema,
             "observation_dim": self.observation_dim,
             "action_schema": self.action_schema,
@@ -196,9 +179,9 @@ def _validate_checkpoint_files(root: Path) -> dict[str, Any]:
         "observation.state": {"type": "STATE", "shape": [68]},
     }
     if input_features != expected_inputs:
-        raise ValueError("Checkpoint input_features do not match teleopit-g1-state-v1")
+        raise ValueError(f"Checkpoint input_features do not match {OBSERVATION_SCHEMA}")
     if config.get("output_features") != {"action": {"type": "ACTION", "shape": [50]}}:
-        raise ValueError("Checkpoint output_features do not match teleopit-g1-reference-v1")
+        raise ValueError(f"Checkpoint output_features do not match {ACTION_SCHEMA}")
     _validate_processor_steps(
         root / "policy_preprocessor.json",
         [
@@ -276,15 +259,12 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--checkpoint-id", required=True)
     parser.add_argument("--dataset-repo-id", required=True)
-    parser.add_argument("--protocol-spec", type=Path)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
-    spec = ProtocolSpec.load(args.protocol_spec)
     manifest = PolicyManifest.create(
         args.checkpoint,
         checkpoint_id=args.checkpoint_id,
         dataset_repo_id=args.dataset_repo_id,
-        protocol_spec=spec,
     )
     path = manifest.write(args.checkpoint, force=args.force)
     print(path)

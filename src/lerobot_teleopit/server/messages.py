@@ -1,4 +1,4 @@
-"""Request validation for teleopit-policy protocol v1."""
+"""Request validation for the Teleopit policy protocol."""
 
 from __future__ import annotations
 
@@ -8,9 +8,15 @@ from typing import Any
 
 import numpy as np
 
-from lerobot_teleopit.contracts import ProtocolSpec
 from lerobot_teleopit.policy.base import Observation
 from lerobot_teleopit.server.serializer import ProtocolError, decode_float32_array
+
+ENDPOINTS = frozenset({"ping", "describe", "reset", "get_action"})
+MAX_REQUEST_BYTES = 2_097_152
+MAX_RESPONSE_BYTES = 262_144
+MAX_IMAGE_BYTES = 1_572_864
+MAX_TASK_UTF8_BYTES = 1_024
+MAX_SESSION_ID_UTF8_BYTES = 128
 
 
 @dataclass(frozen=True)
@@ -19,24 +25,17 @@ class RequestEnvelope:
     data: dict[str, Any]
 
 
-def parse_envelope(message: object, spec: ProtocolSpec) -> RequestEnvelope:
+def parse_envelope(message: object) -> RequestEnvelope:
     if not isinstance(message, Mapping):
         raise ProtocolError("invalid_message", "Request must be a map")
-    required = {"protocol_version", "protocol_sha256", "endpoint", "data"}
+    required = {"endpoint", "data"}
     if set(message) != required:
         raise ProtocolError(
             "invalid_message",
             f"Request fields must be exactly {sorted(required)}, got {sorted(map(str, message))}",
         )
-    if message["protocol_version"] != spec.version:
-        raise ProtocolError(
-            "protocol_mismatch",
-            f"protocol_version must be {spec.version}, got {message['protocol_version']!r}",
-        )
-    if message["protocol_sha256"] != spec.sha256:
-        raise ProtocolError("protocol_mismatch", "protocol_sha256 does not match the server spec")
     endpoint = message["endpoint"]
-    if not isinstance(endpoint, str) or endpoint not in spec.document["endpoints"]:
+    if not isinstance(endpoint, str) or endpoint not in ENDPOINTS:
         raise ProtocolError("unknown_endpoint", f"Unsupported endpoint {endpoint!r}")
     data = message["data"]
     if not isinstance(data, dict):
@@ -49,12 +48,12 @@ def require_empty_data(data: dict[str, Any], *, endpoint: str) -> None:
         raise ProtocolError("invalid_request", f"{endpoint} data must be empty")
 
 
-def parse_reset(data: dict[str, Any], spec: ProtocolSpec) -> tuple[str, str]:
+def parse_reset(data: dict[str, Any]) -> tuple[str, str]:
     _require_exact_fields(data, {"session_id", "task"}, endpoint="reset")
-    return _session_id(data["session_id"], spec), _task(data["task"], spec)
+    return _session_id(data["session_id"]), _task(data["task"])
 
 
-def parse_observation(data: dict[str, Any], spec: ProtocolSpec) -> Observation:
+def parse_observation(data: dict[str, Any]) -> Observation:
     fields = {
         "session_id",
         "sequence_id",
@@ -65,21 +64,21 @@ def parse_observation(data: dict[str, Any], spec: ProtocolSpec) -> Observation:
         "state",
     }
     _require_exact_fields(data, fields, endpoint="get_action")
-    session_id = _session_id(data["session_id"], spec)
+    session_id = _session_id(data["session_id"])
     sequence_id = _nonnegative_int(data["sequence_id"], name="sequence_id")
     timestamp = _nonnegative_int(
         data["onboard_monotonic_timestamp_ns"], name="onboard_monotonic_timestamp_ns"
     )
-    task = _task(data["task"], spec)
+    task = _task(data["task"])
     if data["image_encoding"] != "jpeg":
         raise ProtocolError("invalid_image", "image_encoding must be 'jpeg'")
     image = data["image"]
     if not isinstance(image, bytes):
         raise ProtocolError("invalid_image", "image must be msgpack binary")
-    if not 4 <= len(image) <= spec.limits["max_image_bytes"]:
+    if not 4 <= len(image) <= MAX_IMAGE_BYTES:
         raise ProtocolError(
             "invalid_image",
-            f"JPEG byte length must be in [4, {spec.limits['max_image_bytes']}], got {len(image)}",
+            f"JPEG byte length must be in [4, {MAX_IMAGE_BYTES}], got {len(image)}",
         )
     if not image.startswith(b"\xff\xd8") or not image.endswith(b"\xff\xd9"):
         raise ProtocolError("invalid_image", "image does not have JPEG start/end markers")
@@ -109,19 +108,19 @@ def _require_exact_fields(data: Mapping[str, Any], expected: set[str], *, endpoi
         )
 
 
-def _session_id(value: object, spec: ProtocolSpec) -> str:
+def _session_id(value: object) -> str:
     if not isinstance(value, str) or not value:
         raise ProtocolError("invalid_session", "session_id must be a non-empty string")
-    if len(value.encode("utf-8")) > spec.limits["max_session_id_utf8_bytes"]:
+    if len(value.encode("utf-8")) > MAX_SESSION_ID_UTF8_BYTES:
         raise ProtocolError("invalid_session", "session_id exceeds the configured UTF-8 byte limit")
     return value
 
 
-def _task(value: object, spec: ProtocolSpec) -> str:
+def _task(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ProtocolError("invalid_task", "task must be a non-empty string")
     normalized = value.strip()
-    if len(normalized.encode("utf-8")) > spec.limits["max_task_utf8_bytes"]:
+    if len(normalized.encode("utf-8")) > MAX_TASK_UTF8_BYTES:
         raise ProtocolError("invalid_task", "task exceeds the configured UTF-8 byte limit")
     return normalized
 

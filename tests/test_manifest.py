@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from lerobot_teleopit.contracts import ProtocolSpec
 from lerobot_teleopit.policy.base import PolicyError
 from lerobot_teleopit.policy.lerobot_policy import _decode_jpeg, _project_canonical_actions
 from lerobot_teleopit.policy.manifest import PolicyManifest
@@ -63,24 +62,35 @@ def _write_checkpoint(root: Path) -> None:
 def test_manifest_creation_and_strict_reload(tmp_path: Path) -> None:
     checkpoint = tmp_path / "checkpoint"
     _write_checkpoint(checkpoint)
-    spec = ProtocolSpec.load()
-
     manifest = PolicyManifest.create(
         checkpoint,
         checkpoint_id="act-smoke-step-100",
         dataset_repo_id="local/teleopit_v3",
-        protocol_spec=spec,
     )
     manifest.write(checkpoint)
-    loaded = PolicyManifest.load(checkpoint, spec)
+    loaded = PolicyManifest.load(checkpoint)
 
     assert loaded.chunk_size == 15
     assert loaded.n_action_steps == 3
-    assert loaded.protocol_sha256 == spec.sha256
+    assert loaded.action_schema == "teleopit-g1-reference"
     assert loaded.policy_type == "act"
+    assert set(loaded.to_dict()) == {
+        "format",
+        "observation_schema",
+        "observation_dim",
+        "action_schema",
+        "action_dim",
+        "dataset_repo_id",
+        "dataset_fps",
+        "chunk_size",
+        "n_action_steps",
+        "policy_type",
+        "checkpoint_id",
+        "lerobot_version",
+    }
 
 
-def test_manifest_protocol_mismatch_fails_before_model_load(tmp_path: Path) -> None:
+def test_manifest_signature_mismatch_fails_before_model_load(tmp_path: Path) -> None:
     checkpoint = tmp_path / "checkpoint"
     _write_checkpoint(checkpoint)
     manifest = PolicyManifest.create(
@@ -89,10 +99,10 @@ def test_manifest_protocol_mismatch_fails_before_model_load(tmp_path: Path) -> N
         dataset_repo_id="local/teleopit_v3",
     )
     document = manifest.to_dict()
-    document["protocol_sha256"] = "0" * 64
+    document["action_dim"] = 49
     (checkpoint / "policy_manifest.json").write_text(json.dumps(document), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="protocol_sha256 mismatch"):
+    with pytest.raises(ValueError, match="action_dim mismatch"):
         PolicyManifest.load(checkpoint)
 
 

@@ -7,9 +7,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lerobot_teleopit.contracts import ConversionSpec
-
 IMAGE_KEY = "observation.images.d435i_rgb"
+EXPECTED_SOURCE = {
+    "format": "teleopit_hdf5",
+    "version": 3,
+    "fps": 30,
+    "robot_type": "unitree_g1_29dof",
+    "hand_type": "linkerhand_o6",
+    "neck_type": "openneck",
+}
 REQUIRED_FEATURES = {
     "frame_index": ("int64", []),
     "timestamp": ("float64", []),
@@ -48,7 +54,7 @@ class SourceDataset:
         return sum(episode.frames for episode in self.episodes)
 
     @classmethod
-    def load(cls, root: str | Path, conversion_spec: ConversionSpec) -> SourceDataset:
+    def load(cls, root: str | Path) -> SourceDataset:
         source_root = Path(root).expanduser().resolve()
         schema_path = source_root / "schema.json"
         manifest_path = source_root / "episodes.jsonl"
@@ -57,7 +63,7 @@ class SourceDataset:
         if not manifest_path.is_file():
             raise ValueError(f"Missing Teleopit episode manifest: {manifest_path}")
         schema = _load_schema(schema_path)
-        _validate_schema(schema, conversion_spec)
+        _validate_schema(schema)
         episodes = _load_manifest(source_root, manifest_path)
         _validate_committed_files(source_root, episodes)
         return cls(
@@ -79,13 +85,8 @@ def _load_schema(path: Path) -> dict[str, Any]:
     return value
 
 
-def _validate_schema(schema: dict[str, Any], conversion_spec: ConversionSpec) -> None:
-    expected_source = conversion_spec.document.get("source")
-    if not isinstance(expected_source, dict):
-        raise ValueError("Conversion specification is missing the source object")
-    top_level = ("format", "version", "fps", "robot_type", "hand_type", "neck_type")
-    for key in top_level:
-        expected = expected_source.get(key)
+def _validate_schema(schema: dict[str, Any]) -> None:
+    for key, expected in EXPECTED_SOURCE.items():
         actual = schema.get(key)
         if actual != expected:
             raise ValueError(f"Unsupported source {key}: expected {expected!r}, got {actual!r}")
@@ -117,7 +118,7 @@ def _validate_schema(schema: dict[str, Any], conversion_spec: ConversionSpec) ->
         "projected_gravity": [65, 68],
     }
     if state_groups != expected_state_groups:
-        raise ValueError("Source observation.state groups do not match teleopit-g1-state-v1")
+        raise ValueError("Source observation.state groups do not match the expected G1 layout")
     action_groups = features["action"].get("groups")
     if action_groups != {
         "root_pos": [0, 3],

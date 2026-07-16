@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 
-from lerobot_teleopit.contracts import ProtocolSpec
 from lerobot_teleopit.data.action_codec import validate_canonical_actions
 from lerobot_teleopit.policy.base import (
     ActionChunk,
@@ -31,11 +30,9 @@ class LeRobotPolicy:
         checkpoint: str | Path,
         *,
         device: str = "cuda",
-        protocol_spec: ProtocolSpec | None = None,
     ) -> None:
         self._checkpoint = Path(checkpoint).expanduser().resolve()
-        self._protocol_spec = protocol_spec or ProtocolSpec.load()
-        self.manifest = PolicyManifest.load(self._checkpoint, self._protocol_spec)
+        self.manifest = PolicyManifest.load(self._checkpoint)
         torch, config, policy, preprocessor, postprocessor = _load_act_components(
             self._checkpoint, device
         )
