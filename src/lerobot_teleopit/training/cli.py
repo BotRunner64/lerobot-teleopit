@@ -200,6 +200,11 @@ def build_launch_command(
             f"--wandb.disable_artifact={_bool(not config.log_checkpoints)}",
         ]
     )
+    if config.logger in {"swanlab", "both"}:
+        # LeRobot 0.6 generates tags using W&B's 64-character limit, while
+        # SwanLab 0.9 accepts at most 20 characters per tag. The complete
+        # configuration is still logged, so omit only the incompatible tags.
+        command.append("--wandb.add_tags=false")
     if config.logger != "none":
         wandb_mode = "offline" if config.logger == "swanlab" else config.logger_mode
         command.extend(

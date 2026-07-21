@@ -140,6 +140,10 @@ Model artifact upload is disabled by default because local checkpoints are alrea
 Only global rank zero initializes a logger. SwanLab is connected before LeRobot calls `wandb.init`,
 so the upstream training loop and metric names remain unchanged.
 
+LeRobot's generated W&B tags are disabled for `swanlab` and `both` because SwanLab limits each tag
+to 20 characters while LeRobot permits 64. The full dataset ID and all other resolved settings are
+still recorded in the experiment configuration. Native `wandb` logging keeps the generated tags.
+
 ## Outputs
 
 After successful training, the output contains the normal LeRobot checkpoints plus:

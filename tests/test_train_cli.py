@@ -170,6 +170,26 @@ def test_multi_gpu_command_uses_one_process_per_explicit_device(tmp_path: Path) 
     assert "--batch_size=8" in command
     assert "--wandb.enable=true" in command
     assert "--wandb.mode=offline" in command
+    assert "--wandb.add_tags=false" in command
+
+
+@pytest.mark.parametrize("logger", ["swanlab", "both"])
+def test_swanlab_compatibility_disables_lerobot_tags(
+    tmp_path: Path, logger: str
+) -> None:
+    config = _config(tmp_path, logger=logger)
+
+    command = cli.build_launch_command(config, python_executable="python-test")
+
+    assert "--wandb.add_tags=false" in command
+
+
+def test_native_wandb_keeps_lerobot_tags(tmp_path: Path) -> None:
+    config = _config(tmp_path, logger="wandb")
+
+    command = cli.build_launch_command(config, python_executable="python-test")
+
+    assert "--wandb.add_tags=false" not in command
 
 
 def test_cpu_rejects_mixed_precision(tmp_path: Path) -> None:
