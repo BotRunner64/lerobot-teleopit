@@ -443,8 +443,10 @@ Actions are denormalized physical/canonical values. Never send LeRobot-normalize
 action tensors to Teleopit.
 
 `T` is in `[1, max_action_horizon]`; a replay tail may be shorter than the
-configured maximum. `n_action_steps` is a training/runtime policy setting and
-is not a wire-protocol horizon.
+configured maximum. `n_action_steps` is serialized by LeRobot but does not
+schedule this adapter because the host returns complete chunks through
+`predict_action_chunk()`; it is not a wire-protocol horizon. Teleopit's
+`high_level_policy.replan_steps` owns the request stride.
 
 ### Session and time rules
 
@@ -498,6 +500,10 @@ networking, scheduling, and low-level integration errors from model errors.
 - Performs inference in the host LeRobot environment.
 - Applies LeRobot postprocessing/denormalization.
 - Returns a contiguous float32 action chunk with shape `[T, 50]`.
+- Aggregates overlapping ACT chunks by their echoed onboard source timestamps
+  before returning them. Scalar/vector fields use ACT exponential weights;
+  root quaternions use sign-aligned normalized weighted averaging. Reset clears
+  the bounded history. This host-only operation preserves the Teleopit protocol.
 - Rejects non-finite or near-zero root quaternions, normalizes valid
   quaternions, and enforces sign continuity within and across chunks.
 - Records and projects the unbounded ACT hand outputs into the canonical

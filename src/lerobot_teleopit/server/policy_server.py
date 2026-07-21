@@ -231,6 +231,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--chunk-size", type=int, default=15)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--temporal-ensemble-coeff", type=float, default=0.01)
+    parser.add_argument("--no-temporal-ensemble", action="store_true")
     parser.add_argument("--bind", default="tcp://127.0.0.1:5555")
     parser.add_argument("--log-level", default="INFO")
     return parser
@@ -261,6 +263,9 @@ def main() -> None:
         policy = LeRobotPolicy(
             args.checkpoint,
             device=args.device,
+            temporal_ensemble_coeff=(
+                None if args.no_temporal_ensemble else args.temporal_ensemble_coeff
+            ),
         )
     PolicyServer(PolicyService(policy), bind=args.bind).run()
 

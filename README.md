@@ -89,8 +89,14 @@ uv run teleopit-policy-server \
   --backend act \
   --checkpoint outputs/train/act_smoke_500/checkpoints/last/pretrained_model \
   --device cuda \
+  --temporal-ensemble-coeff 0.01 \
   --bind tcp://127.0.0.1:5555
 ```
+
+ACT 服务默认缓存最近的重叠预测，并按照请求携带的板载单调时间戳进行 temporal
+aggregation。它兼容 `high_level_policy.replan_steps=3`，不改变 Teleopit 网络协议；
+`--no-temporal-ensemble` 仅用于对照诊断。设计与参数说明见
+[`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)。
 
 ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHand closure 投影到 canonical `[0,1]`。它不会裁剪根、关节或 OpenNeck 值；硬件限位与 watchdog 仍由 Teleopit 执行。非有限值、错误签名、近零四元数或 manifest/checkpoint 不匹配都会直接拒绝。
 
