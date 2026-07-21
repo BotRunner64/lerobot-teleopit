@@ -1,9 +1,9 @@
 # Unified training entry point
 
-`teleopit-train --policy <type>` is the single public training interface. `scripts/train.sh` selects
-the complete locked host environment and forwards named arguments to it. The launcher owns behavior
-shared by every policy: dataset and output validation, explicit CUDA/DDP selection, logging, resolved
-configuration, checkpoint naming, and deployable manifest creation.
+`teleopit-train --policy <type>` is the single public training interface. Install the required extras
+into the project virtual environment and activate it before invoking the command. The launcher owns
+behavior shared by every policy: dataset and output validation, explicit CUDA/DDP selection, logging,
+resolved configuration, checkpoint naming, and deployable manifest creation.
 
 Policy-specific defaults live in the explicit registry in `training/profiles.py`. A profile is data,
 not a second training implementation: it selects the default horizon, batch size, steps, checkpoint

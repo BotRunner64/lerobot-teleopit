@@ -1,8 +1,8 @@
 # ACT training
 
-Teleopit training has one public interface: `teleopit-train --policy <type>`. The canonical shell
-wrapper is `scripts/train.sh`. Training parameters are named command-line options; positional
-arguments and training environment variables are not supported.
+Teleopit training has one public interface: `teleopit-train --policy <type>`. Training parameters
+are named command-line options; positional arguments and training environment variables are not
+supported.
 
 ## Setup
 
@@ -10,6 +10,7 @@ Install the dataset, training, and development dependencies:
 
 ```bash
 uv sync --extra dataset --extra train --extra dev
+source .venv/bin/activate
 ```
 
 The training extra includes LeRobot, Accelerate, W&B, and SwanLab. Tracking is disabled by default,
@@ -20,7 +21,7 @@ so installing the extra does not create or upload an experiment log.
 Single GPU, using CUDA device 0:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
@@ -31,7 +32,7 @@ bash scripts/train.sh \
 Four-GPU DDP training with SwanLab:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
@@ -44,7 +45,7 @@ bash scripts/train.sh \
 Inspect the fully resolved configuration and Accelerate command without creating an output:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1 \
@@ -54,7 +55,7 @@ bash scripts/train.sh \
 CPU is intended for launcher smoke tests, not production ACT training:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices cpu \
@@ -88,11 +89,11 @@ ACT policy:
 - The `pretrained_backbone_weights` profile field defaults to
   `ResNet18_Weights.IMAGENET1K_V1`.
 
-Run `bash scripts/train.sh --help` for the complete interface. ACT backbone overrides use the same
+Run `teleopit-train --help` for the complete interface. ACT backbone overrides use the same
 model-specific escape hatch as other policies, for example:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --policy-arg vision_backbone=resnet34

@@ -9,6 +9,7 @@ Install the dataset, training, GR00T, and development extras:
 
 ```bash
 uv sync --extra dataset --extra train --extra groot --extra dev
+source .venv/bin/activate
 ```
 
 The `groot` extra includes HTTPX SOCKS support because downloading the N1.7 base model must also
@@ -39,7 +40,7 @@ processor steps without loading the model.
 GR00T uses the same public launcher as ACT. A minimal single-GPU integration run is:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
@@ -52,7 +53,7 @@ policy quality. The profile defaults to 10,000 steps, batch size 1, a 40-step na
 and checkpoints every 1,000 steps. Inspect the exact LeRobot command without downloading weights:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --dry-run
@@ -61,7 +62,7 @@ bash scripts/train.sh \
 Advanced model fields do not expand the stable common CLI. Override them explicitly when needed:
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --policy-arg base_model_path=/models/GR00T-N1.7-3B \

@@ -28,6 +28,12 @@ GR00T N1.7 还需要模型专用依赖：
 uv sync --extra dataset --extra train --extra groot --extra dev
 ```
 
+直接使用已安装到项目虚拟环境中的训练入口：
+
+```bash
+source .venv/bin/activate
+```
+
 ## 转换数据
 
 ```bash
@@ -72,12 +78,12 @@ ACT 和 GR00T N1.7 使用同一个训练入口；policy profile 提供各模型�
 数据集、设备、日志、checkpoint 和 manifest 流程只维护一份：
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0
 
-bash scripts/train.sh \
+teleopit-train \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0
@@ -93,7 +99,7 @@ bash scripts/train.sh \
 全部 episode。训练入口只接受命名参数，必须显式指定数据集：
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0
@@ -104,7 +110,7 @@ bash scripts/train.sh \
 权重。四卡 DDP 和 SwanLab logging 示例：
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
@@ -160,7 +166,7 @@ ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHa
 由 N1.7 的 132D 上限自动 padding。统一训练入口会在微调成功后自动生成 manifest：
 
 ```bash
-bash scripts/train.sh \
+teleopit-train \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \

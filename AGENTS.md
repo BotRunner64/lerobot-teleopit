@@ -20,7 +20,7 @@ dependency.
 - Temporal ACT chunk aggregation:
   [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)
 - Unified ACT/GR00T training entry point:
-  [`scripts/train.sh`](scripts/train.sh)
+  [`docs/training-entrypoint.md`](docs/training-entrypoint.md)
 
 ## External implementation references
 
