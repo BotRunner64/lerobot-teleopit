@@ -12,7 +12,7 @@ OBSERVATION_DIM = 68
 ACTION_SCHEMA = "teleopit-g1-reference"
 ACTION_DIM = 50
 DATASET_FPS = 30
-MAX_ACTION_HORIZON = 15
+MAX_ACTION_HORIZON = 50
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import msgpack
 import numpy as np
 
+from lerobot_teleopit.policy.base import MAX_ACTION_HORIZON
 from lerobot_teleopit.policy.replay_policy import ReplayPolicy
 from lerobot_teleopit.server.messages import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES
 from lerobot_teleopit.server.policy_server import PolicyService
@@ -101,6 +102,23 @@ def test_describe_reset_and_replay_tail() -> None:
     exhausted = _reply(service, _request("get_action", _observation(2)))
     assert exhausted["ok"] is False
     assert exhausted["error"]["code"] == "policy_error"  # type: ignore[index]
+
+
+def test_protocol_accepts_fifty_frame_action_horizon() -> None:
+    service = PolicyService(
+        ReplayPolicy(_actions(MAX_ACTION_HORIZON), chunk_size=MAX_ACTION_HORIZON)
+    )
+    description = _reply(service, _request("describe", {}))["data"]
+    assert description["max_action_horizon"] == 50  # type: ignore[index]
+
+    _reply(service, _request("reset", {"session_id": "session-1", "task": "pick"}))
+    response = _reply(service, _request("get_action", _observation(0)))
+    actions = decode_float32_array(
+        response["data"]["actions"],  # type: ignore[index]
+        name="actions",
+        expected_shape=(50, 50),
+    )
+    assert actions.shape == (50, 50)
 
 
 def test_requires_reset_and_monotonic_sequence() -> None:

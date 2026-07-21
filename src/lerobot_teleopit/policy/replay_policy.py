@@ -8,6 +8,7 @@ import numpy as np
 
 from lerobot_teleopit.data.action_codec import validate_canonical_actions
 from lerobot_teleopit.policy.base import (
+    MAX_ACTION_HORIZON,
     ActionChunk,
     Observation,
     PolicyDescription,
@@ -32,8 +33,10 @@ class ReplayPolicy:
             raise ValueError(
                 f"start_frame must be in [0, {len(self._actions) - 1}], got {start_frame}"
             )
-        if not 1 <= chunk_size <= 15:
-            raise ValueError(f"chunk_size must be in [1, 15], got {chunk_size}")
+        if not 1 <= chunk_size <= MAX_ACTION_HORIZON:
+            raise ValueError(
+                f"chunk_size must be in [1, {MAX_ACTION_HORIZON}], got {chunk_size}"
+            )
         if dataset_fps <= 0:
             raise ValueError("dataset_fps must be positive")
         self._policy_id = policy_id

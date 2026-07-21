@@ -326,25 +326,27 @@ hard-coding them in converter logic.
 Use LeRobot ACT as the first policy. Do not begin with a VLA or a custom model.
 The initial objective is end-to-end integration rather than generalization.
 
-Initial configuration:
+Production training configuration:
 
 ```text
 dataset_fps       = 30
 observation_dim   = 68
 action_dim        = 50
-chunk_size        = 15
+chunk_size        = 50
 n_action_steps    = 3
 batch_size        = 8
-training_steps    = 10,000 to 30,000
+training_steps    = 150,000
+vision_backbone   = pretrained ImageNet ResNet18
 ```
 
-These are starting values, not protocol constants. Training configuration may
-change without changing action semantics or the network protocol.
+The current wire-protocol limit is 50 action frames. Training configuration may
+change without changing action semantics, but a horizon above 50 requires a
+coordinated protocol update in both repositories.
 
 Requirements:
 
-- Use all five initial episodes for the first smoke-test training run.
-- Do not claim validation/generalization performance from this dataset.
+- Initialize ResNet18 from torchvision ImageNet weights; do not use a randomly
+  initialized visual backbone for a deployable run.
 - Preserve the task string even if ACT does not consume language.
 - Use LeRobot's supported normalization and preprocessing pipeline.
 - Return denormalized physical actions from the deployed policy adapter.
@@ -360,9 +362,9 @@ Every deployable checkpoint directory must include `policy_manifest.json`:
   "observation_dim": 68,
   "action_schema": "teleopit-g1-reference",
   "action_dim": 50,
-  "dataset_repo_id": "local/teleopit_v3",
+  "dataset_repo_id": "local/pick_and_place_cup",
   "dataset_fps": 30,
-  "chunk_size": 15,
+  "chunk_size": 50,
   "n_action_steps": 3,
   "policy_type": "act",
   "checkpoint_id": "...",

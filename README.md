@@ -62,24 +62,37 @@ uv run teleopit-policy-server \
 
 ## ACT 训练与服务
 
-500 步集成冒烟可直接运行：
+正式训练默认使用 ImageNet 预训练 ResNet18、50 帧（1.67 秒）动作 horizon、
+全部 episode：
 
 ```bash
-bash scripts/train_act_smoke.sh \
-  data/lerobot/teleopit_v3 \
-  outputs/train/act_smoke_500 \
-  500
+bash scripts/train_act.sh
 ```
 
-脚本使用 LeRobot 官方 ACT、processor 和 checkpoint writer，配置为 `chunk_size=15`、`n_action_steps=3`，训练完成后自动生成 `policy_manifest.json`。500 步仅验证集成，不代表策略质量或泛化能力。
+默认数据集为 `data/lerobot/pick_and_place_cup`，训练 150,000 steps，每 25,000
+steps 保存一次 checkpoint，并在训练完成后自动生成 `policy_manifest.json`。首次运行会由
+torchvision 下载 ImageNet ResNet18 权重。可用三个位置参数覆盖数据集、输出目录和训练步数：
+
+```bash
+bash scripts/train_act.sh \
+  data/lerobot/pick_and_place_cup \
+  outputs/train/act_pick_and_place_cup_h50_150000 \
+  150000
+```
+
+数据集 repo id 根据目录名自动记录为 `local/<dataset-directory>`。
+
+常用环境变量包括 `BATCH_SIZE`、`SAVE_FREQ`、`WANDB_ENABLE`、`DEVICE`、
+`CHUNK_SIZE` 和 `N_ACTION_STEPS`。正式部署支持的
+`CHUNK_SIZE` 范围为 1 到 50，默认 50；修改 horizon 后必须重新训练。
 
 已有 ACT checkpoint 可单独附加 manifest：
 
 ```bash
 uv run teleopit-act-manifest \
-  --checkpoint outputs/train/act_smoke_500/checkpoints/last/pretrained_model \
-  --checkpoint-id act-smoke-step-500 \
-  --dataset-repo-id local/teleopit_v3
+  --checkpoint outputs/train/act_pick_and_place_cup_h50_150000/checkpoints/last/pretrained_model \
+  --checkpoint-id act-pick-and-place-h50-step-150000 \
+  --dataset-repo-id local/pick_and_place_cup
 ```
 
 启动 ACT 服务：
@@ -87,14 +100,16 @@ uv run teleopit-act-manifest \
 ```bash
 uv run teleopit-policy-server \
   --backend act \
-  --checkpoint outputs/train/act_smoke_500/checkpoints/last/pretrained_model \
+  --checkpoint outputs/train/act_pick_and_place_cup_h50_150000/checkpoints/last/pretrained_model \
   --device cuda \
   --temporal-ensemble-coeff 0.01 \
   --bind tcp://127.0.0.1:5555
 ```
 
 ACT 服务默认缓存最近的重叠预测，并按照请求携带的板载单调时间戳进行 temporal
-aggregation。它兼容 `high_level_policy.replan_steps=3`，不改变 Teleopit 网络协议；
+aggregation。它兼容 `high_level_policy.replan_steps=3`；主机和 Teleopit 的协议上限均为
+50 帧，因此 50 帧 horizon 不会改变消息字段或调度方式。相比旧的 15 帧上限，这需要同步
+升级两端代码。
 `--no-temporal-ensemble` 仅用于对照诊断。设计与参数说明见
 [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)。
 

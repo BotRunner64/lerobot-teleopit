@@ -19,6 +19,8 @@ dependency.
 
 - Temporal ACT chunk aggregation:
   [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)
+- Production ACT training entry point:
+  [`scripts/train_act.sh`](scripts/train_act.sh)
 
 ## External implementation references
 
@@ -26,4 +28,3 @@ dependency.
   `/home/wubingqian/project/dex_project/HumDex/act/scripts/policy_util.py`
 - LeRobot 0.6 ACT temporal ensembler (dependency reference):
   `.venv/lib/python3.12/site-packages/lerobot/policies/act/modeling_act.py`
-

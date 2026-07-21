@@ -12,7 +12,7 @@ from lerobot_teleopit.policy.lerobot_policy import _decode_jpeg, _project_canoni
 from lerobot_teleopit.policy.manifest import PolicyManifest
 
 
-def _write_checkpoint(root: Path) -> None:
+def _write_checkpoint(root: Path, *, chunk_size: int = 50) -> None:
     root.mkdir()
     config = {
         "type": "act",
@@ -24,7 +24,7 @@ def _write_checkpoint(root: Path) -> None:
             "observation.state": {"type": "STATE", "shape": [68]},
         },
         "output_features": {"action": {"type": "ACTION", "shape": [50]}},
-        "chunk_size": 15,
+        "chunk_size": chunk_size,
         "n_action_steps": 3,
     }
     (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
@@ -64,13 +64,13 @@ def test_manifest_creation_and_strict_reload(tmp_path: Path) -> None:
     _write_checkpoint(checkpoint)
     manifest = PolicyManifest.create(
         checkpoint,
-        checkpoint_id="act-smoke-step-100",
-        dataset_repo_id="local/teleopit_v3",
+        checkpoint_id="act-pick-and-place-h50-step-100",
+        dataset_repo_id="local/pick_and_place_cup",
     )
     manifest.write(checkpoint)
     loaded = PolicyManifest.load(checkpoint)
 
-    assert loaded.chunk_size == 15
+    assert loaded.chunk_size == 50
     assert loaded.n_action_steps == 3
     assert loaded.action_schema == "teleopit-g1-reference"
     assert loaded.policy_type == "act"
@@ -95,8 +95,8 @@ def test_manifest_signature_mismatch_fails_before_model_load(tmp_path: Path) -> 
     _write_checkpoint(checkpoint)
     manifest = PolicyManifest.create(
         checkpoint,
-        checkpoint_id="act-smoke",
-        dataset_repo_id="local/teleopit_v3",
+        checkpoint_id="act-pick-and-place-h50",
+        dataset_repo_id="local/pick_and_place_cup",
     )
     document = manifest.to_dict()
     document["action_dim"] = 49

@@ -2,7 +2,7 @@
 
 ## Problem
 
-The ACT checkpoint predicts a 15-frame action chunk at 30 Hz. Teleopit normally
+The production ACT checkpoint predicts a 50-frame action chunk at 30 Hz. Teleopit normally
 requests a fresh chunk every three source frames. A fresh prediction is not
 constrained to agree exactly with the previous prediction for the same future
 time, so replacing the old chunk can create a discontinuity even when each
@@ -55,17 +55,19 @@ to schedule this adapter.
 
 ## Teleopit compatibility
 
-No Teleopit protocol or runtime modification is required. The service still
-returns:
+The protocol limit is 50 frames in both repositories. The message fields and
+scheduler semantics are unchanged; only the allowed dynamic first dimension was
+increased from 15 to 50. The service returns:
 
 ```text
 source_onboard_monotonic_timestamp_ns: int64
 action_fps: 30
-actions: float32[15, 50]
+actions: float32[T, 50], 1 <= T <= 50
 ```
+
+The production ACT checkpoint returns `T = 50`.
 
 The onboard scheduler continues to compensate for inference/network latency,
 interpolate the returned 30 Hz chunk to its 50 Hz loop, apply safety projection,
 and rate-limit outputs. Aggregation changes only the values inside the host
 response.
-
