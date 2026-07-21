@@ -1,6 +1,6 @@
 # Unified training entry point
 
-`teleopit-train --policy <type>` is the single public training interface. Install the required extras
+`train-policy --policy <type>` is the single public training interface. Install the required extras
 into the project virtual environment and activate it before invoking the command. The launcher owns
 behavior shared by every policy: dataset and output validation, explicit CUDA/DDP selection, logging,
 resolved configuration, checkpoint naming, and deployable manifest creation.

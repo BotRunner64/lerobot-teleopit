@@ -36,7 +36,7 @@ dev = [
 [project.scripts]
 teleopit-convert = "lerobot_teleopit.data.converter:main"
 teleopit-policy-manifest = "lerobot_teleopit.policy.manifest:main"
-teleopit-train = "lerobot_teleopit.training.cli:main"
+train-policy = "lerobot_teleopit.training.cli:main"
 teleopit-policy-server = "lerobot_teleopit.server.policy_server:main"
 teleopit-validate = "lerobot_teleopit.data.validation:main"
 

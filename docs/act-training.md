@@ -1,6 +1,6 @@
 # ACT training
 
-Teleopit training has one public interface: `teleopit-train --policy <type>`. Training parameters
+Teleopit training has one public interface: `train-policy --policy <type>`. Training parameters
 are named command-line options; positional arguments and training environment variables are not
 supported.
 
@@ -21,7 +21,7 @@ so installing the extra does not create or upload an experiment log.
 Single GPU, using CUDA device 0:
 
 ```bash
-teleopit-train \
+train-policy \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
@@ -32,7 +32,7 @@ teleopit-train \
 Four-GPU DDP training with SwanLab:
 
 ```bash
-teleopit-train \
+train-policy \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
@@ -45,7 +45,7 @@ teleopit-train \
 Inspect the fully resolved configuration and Accelerate command without creating an output:
 
 ```bash
-teleopit-train \
+train-policy \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1 \
@@ -55,7 +55,7 @@ teleopit-train \
 CPU is intended for launcher smoke tests, not production ACT training:
 
 ```bash
-teleopit-train \
+train-policy \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices cpu \
@@ -89,11 +89,11 @@ ACT policy:
 - The `pretrained_backbone_weights` profile field defaults to
   `ResNet18_Weights.IMAGENET1K_V1`.
 
-Run `teleopit-train --help` for the complete interface. ACT backbone overrides use the same
+Run `train-policy --help` for the complete interface. ACT backbone overrides use the same
 model-specific escape hatch as other policies, for example:
 
 ```bash
-teleopit-train \
+train-policy \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --policy-arg vision_backbone=resnet34
