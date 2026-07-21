@@ -40,13 +40,13 @@ Host ACT serving enables aggregation by default:
 
 ```bash
 uv run teleopit-policy-server \
-  --backend act \
+  --backend lerobot \
   --checkpoint /path/to/pretrained_model \
   --device cuda \
-  --temporal-ensemble-coeff 0.01
+  --act-temporal-ensemble-coeff 0.01
 ```
 
-Use `--no-temporal-ensemble` only for comparison or diagnosis.
+Use `--no-act-temporal-ensemble` only for comparison or diagnosis.
 
 `high_level_policy.replan_steps` remains the onboard request stride. It does not
 need to equal LeRobot's serialized `n_action_steps` because this service returns

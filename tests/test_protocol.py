@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import msgpack
 import numpy as np
+import pytest
 
 from lerobot_teleopit.policy.base import MAX_ACTION_HORIZON
 from lerobot_teleopit.policy.replay_policy import ReplayPolicy
 from lerobot_teleopit.server.messages import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES
-from lerobot_teleopit.server.policy_server import PolicyService
+from lerobot_teleopit.server.policy_server import PolicyService, _build_parser
 from lerobot_teleopit.server.serializer import (
     decode_float32_array,
     encode_float32_array,
@@ -152,3 +153,11 @@ def test_malformed_msgpack_does_not_escape_handler() -> None:
     reply = _reply(service, b"not msgpack")
     assert reply["ok"] is False
     assert reply["error"]["code"] == "invalid_msgpack"  # type: ignore[index]
+
+
+def test_server_cli_uses_one_lerobot_backend() -> None:
+    args = _build_parser().parse_args(["--backend", "lerobot", "--checkpoint", "model"])
+    assert args.backend == "lerobot"
+    assert str(args.checkpoint) == "model"
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["--backend", "act"])

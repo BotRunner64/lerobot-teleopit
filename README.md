@@ -4,7 +4,7 @@ Teleopit 的主机侧 LeRobot 数据与策略服务。这个仓库负责：
 
 - 严格校验 Teleopit v3 HDF5/MP4 录制并直接转换为 LeRobot Dataset v3；
 - 将 36D 身体、12D LinkerHand O6 和 2D OpenNeck 动作编码为 canonical 50D 动作；
-- 通过 msgpack/ZeroMQ 协议提供 ReplayPolicy。
+- 通过 msgpack/ZeroMQ 协议提供 ReplayPolicy 和受支持的 LeRobot checkpoint。
 
 它不依赖 Teleopit Python 包，也不发送电机命令。实时插值、限位、watchdog 和底层控制仍属于 Teleopit。
 
@@ -20,6 +20,12 @@ uv sync --extra dataset --extra dev
 
 ```bash
 uv sync --extra dataset --extra train --extra dev
+```
+
+GR00T N1.7 还需要模型专用依赖：
+
+```bash
+uv sync --extra dataset --extra train --extra groot --extra dev
 ```
 
 ## 转换数据
@@ -94,10 +100,11 @@ global batch。数据集 repo id 根据目录名自动记录为 `local/<dataset-
 分布式语义和日志说明见
 [`docs/act-training.md`](docs/act-training.md)。
 
-已有 ACT checkpoint 可单独附加 manifest：
+已有受支持的 LeRobot checkpoint 可单独附加 manifest；policy 类型从 `config.json`
+自动识别：
 
 ```bash
-uv run teleopit-act-manifest \
+uv run teleopit-policy-manifest \
   --checkpoint outputs/train/act_pick_and_place_cup_h50_150000/checkpoints/last/pretrained_model \
   --checkpoint-id act-pick-and-place-h50-step-150000 \
   --dataset-repo-id local/pick_and_place_cup
@@ -107,10 +114,10 @@ uv run teleopit-act-manifest \
 
 ```bash
 uv run teleopit-policy-server \
-  --backend act \
+  --backend lerobot \
   --checkpoint outputs/train/act_pick_and_place_cup_h50_150000/checkpoints/last/pretrained_model \
   --device cuda \
-  --temporal-ensemble-coeff 0.01 \
+  --act-temporal-ensemble-coeff 0.01 \
   --bind tcp://127.0.0.1:5555
 ```
 
@@ -118,10 +125,33 @@ ACT 服务默认缓存最近的重叠预测，并按照请求携带的板载单�
 aggregation。它兼容 `high_level_policy.replan_steps=3`；主机和 Teleopit 的协议上限均为
 50 帧，因此 50 帧 horizon 不会改变消息字段或调度方式。相比旧的 15 帧上限，这需要同步
 升级两端代码。
-`--no-temporal-ensemble` 仅用于对照诊断。设计与参数说明见
+`--no-act-temporal-ensemble` 仅用于对照诊断。设计与参数说明见
 [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)。
 
 ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHand closure 投影到 canonical `[0,1]`。它不会裁剪根、关节或 OpenNeck 值；硬件限位与 watchdog 仍由 Teleopit 执行。非有限值、错误签名、近零四元数或 manifest/checkpoint 不匹配都会直接拒绝。
+
+## GR00T N1.7
+
+当前 `groot` adapter 只接受 LeRobot 0.6.0 的 GR00T N1.7 checkpoint；默认基础模型是
+`nvidia/GR00T-N1.7-3B`，N1.5 会被拒绝。Teleopit 的 68D state 和 50D action
+由 N1.7 的 132D 上限自动 padding。微调完成后先生成 manifest，再通过同一个通用入口服务：
+
+```bash
+uv run teleopit-policy-manifest \
+  --checkpoint outputs/train/groot_teleopit/checkpoints/last/pretrained_model \
+  --checkpoint-id groot-n17-teleopit \
+  --dataset-repo-id local/teleopit_v3
+
+uv run teleopit-policy-server \
+  --backend lerobot \
+  --checkpoint outputs/train/groot_teleopit/checkpoints/last/pretrained_model \
+  --device cuda \
+  --bind tcp://127.0.0.1:5555
+```
+
+GR00T adapter 会把请求中的 `task` 交给官方 N1.7 preprocessor，并严格拒绝超出
+canonical hand `[0,1]` 域的输出。依赖、微调约束和 artifact 要求见
+[`docs/groot-n17.md`](docs/groot-n17.md)。
 
 canonical action 为 `float32[50]`：
 
@@ -137,9 +167,14 @@ LinkerHand O6 标定位于 `src/lerobot_teleopit/hand_calibration.json`。网络
 
 ## 开发检查
 
+Policy adapter 的职责、扩展规则和刻意保持简单的边界见
+[`docs/policy-adapters.md`](docs/policy-adapters.md)。
+
 ```bash
 uv run ruff check src tests
 uv run pytest -q
 ```
 
-当前实现边界：数据转换、协议、ReplayPolicy 和 ACT checkpoint 适配已完成；Teleopit 侧异步 client/scheduler 尚未接入。本仓库任务不会自动修改 Teleopit 或执行真机控制。
+当前实现边界：数据转换、协议、ReplayPolicy、ACT 和 GR00T N1.7 checkpoint adapter
+已完成；Teleopit 侧异步 client/scheduler 尚未接入。本仓库任务不会自动修改 Teleopit
+或执行真机控制。

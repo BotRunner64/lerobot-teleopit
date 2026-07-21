@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lerobot-teleopit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Host-side LeRobot dataset and policy service for Teleopit"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -24,6 +24,10 @@ train = [
   "lerobot[training]==0.6.0",
   "swanlab>=0.8.5,<1",
 ]
+groot = [
+  "httpx[socks]>=0.28,<0.29",
+  "lerobot[groot]==0.6.0",
+]
 dev = [
   "pytest>=8.4,<10",
   "ruff>=0.12,<1",
@@ -31,7 +35,7 @@ dev = [
 
 [project.scripts]
 teleopit-convert = "lerobot_teleopit.data.converter:main"
-teleopit-act-manifest = "lerobot_teleopit.policy.manifest:main"
+teleopit-policy-manifest = "lerobot_teleopit.policy.manifest:main"
 teleopit-train-act = "lerobot_teleopit.training.cli:main"
 teleopit-policy-server = "lerobot_teleopit.server.policy_server:main"
 teleopit-validate = "lerobot_teleopit.data.validation:main"

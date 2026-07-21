@@ -7,15 +7,20 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from lerobot_teleopit.policy.adapter import decode_jpeg, project_canonical_actions
 from lerobot_teleopit.policy.base import PolicyError
-from lerobot_teleopit.policy.lerobot_policy import _decode_jpeg, _project_canonical_actions
 from lerobot_teleopit.policy.manifest import PolicyManifest
 
 
-def _write_checkpoint(root: Path, *, chunk_size: int = 50) -> None:
+def _write_checkpoint(
+    root: Path,
+    *,
+    chunk_size: int = 50,
+    policy_type: str = "act",
+) -> None:
     root.mkdir()
     config = {
-        "type": "act",
+        "type": policy_type,
         "input_features": {
             "observation.images.d435i_rgb": {
                 "type": "VISUAL",
@@ -27,34 +32,59 @@ def _write_checkpoint(root: Path, *, chunk_size: int = 50) -> None:
         "chunk_size": chunk_size,
         "n_action_steps": 3,
     }
+    if policy_type == "groot":
+        config.update(
+            {
+                "base_model_path": "nvidia/GR00T-N1.7-3B",
+                "max_state_dim": 132,
+                "max_action_dim": 132,
+            }
+        )
     (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
     (root / "model.safetensors").touch()
     pre_state = "policy_preprocessor_step_3_normalizer_processor.safetensors"
     post_state = "policy_postprocessor_step_0_unnormalizer_processor.safetensors"
     (root / pre_state).touch()
     (root / post_state).touch()
-    preprocessor = {
-        "steps": [
-            {"registry_name": "rename_observations_processor", "config": {}},
-            {"registry_name": "to_batch_processor", "config": {}},
-            {"registry_name": "device_processor", "config": {}},
-            {
-                "registry_name": "normalizer_processor",
-                "config": {},
-                "state_file": pre_state,
-            },
-        ]
-    }
-    postprocessor = {
-        "steps": [
-            {
-                "registry_name": "unnormalizer_processor",
-                "config": {},
-                "state_file": post_state,
-            },
-            {"registry_name": "device_processor", "config": {}},
-        ]
-    }
+    if policy_type == "act":
+        preprocessor = {
+            "steps": [
+                {"registry_name": "rename_observations_processor", "config": {}},
+                {"registry_name": "to_batch_processor", "config": {}},
+                {"registry_name": "device_processor", "config": {}},
+                {
+                    "registry_name": "normalizer_processor",
+                    "config": {},
+                    "state_file": pre_state,
+                },
+            ]
+        }
+        postprocessor = {
+            "steps": [
+                {
+                    "registry_name": "unnormalizer_processor",
+                    "config": {},
+                    "state_file": post_state,
+                },
+                {"registry_name": "device_processor", "config": {}},
+            ]
+        }
+    else:
+        preprocessor = {
+            "steps": [
+                {"registry_name": "rename_observations_processor", "config": {}},
+                {"registry_name": "to_batch_processor", "config": {}},
+                {"registry_name": "groot_n1_7_pack_inputs_v1", "config": {}},
+                {"registry_name": "groot_n1_7_vlm_encode_v1", "config": {}},
+                {"registry_name": "device_processor", "config": {}},
+            ]
+        }
+        postprocessor = {
+            "steps": [
+                {"registry_name": "groot_action_unpack_unnormalize_v2", "config": {}},
+                {"registry_name": "device_processor", "config": {}},
+            ]
+        }
     (root / "policy_preprocessor.json").write_text(json.dumps(preprocessor), encoding="utf-8")
     (root / "policy_postprocessor.json").write_text(json.dumps(postprocessor), encoding="utf-8")
 
@@ -90,6 +120,31 @@ def test_manifest_creation_and_strict_reload(tmp_path: Path) -> None:
     }
 
 
+def test_legacy_manifest_envelope_and_schema_names_still_load(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    _write_checkpoint(checkpoint)
+    document = PolicyManifest.create(
+        checkpoint,
+        checkpoint_id="act-legacy",
+        dataset_repo_id="local/teleopit_v3",
+    ).to_dict()
+    document.update(
+        {
+            "manifest_version": 1,
+            "protocol_version": 1,
+            "protocol_sha256": "1eda3b9a6146081e3ee5a3d2003f906100c0b0e808fe5da7ac52a57ef610b692",
+            "observation_schema": "teleopit-g1-state-v1",
+            "action_schema": "teleopit-g1-reference-v1",
+        }
+    )
+    (checkpoint / "policy_manifest.json").write_text(json.dumps(document), encoding="utf-8")
+
+    loaded = PolicyManifest.load(checkpoint)
+
+    assert loaded.observation_schema == "teleopit-g1-state"
+    assert loaded.action_schema == "teleopit-g1-reference"
+
+
 def test_manifest_signature_mismatch_fails_before_model_load(tmp_path: Path) -> None:
     checkpoint = tmp_path / "checkpoint"
     _write_checkpoint(checkpoint)
@@ -106,11 +161,43 @@ def test_manifest_signature_mismatch_fails_before_model_load(tmp_path: Path) -> 
         PolicyManifest.load(checkpoint)
 
 
+def test_groot_n17_manifest_creation_and_reload(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    _write_checkpoint(checkpoint, chunk_size=40, policy_type="groot")
+
+    manifest = PolicyManifest.create(
+        checkpoint,
+        checkpoint_id="groot-n17-teleopit-step-10",
+        dataset_repo_id="local/teleopit_v3",
+    )
+    manifest.write(checkpoint)
+
+    loaded = PolicyManifest.load(checkpoint)
+    assert loaded.policy_type == "groot"
+    assert loaded.chunk_size == 40
+
+
+def test_groot_n15_manifest_is_rejected(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    _write_checkpoint(checkpoint, chunk_size=40, policy_type="groot")
+    config_path = checkpoint / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["base_model_path"] = "nvidia/GR00T-N1.5-3B"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="N1.5"):
+        PolicyManifest.create(
+            checkpoint,
+            checkpoint_id="legacy-groot",
+            dataset_repo_id="local/teleopit_v3",
+        )
+
+
 def test_jpeg_decoder_requires_exact_camera_size(tmp_path: Path) -> None:
     path = tmp_path / "small.jpg"
     Image.fromarray(np.zeros((24, 32, 3), dtype=np.uint8)).save(path, format="JPEG")
     with pytest.raises(PolicyError, match="640x480"):
-        _decode_jpeg(path.read_bytes())
+        decode_jpeg(path.read_bytes())
 
 
 def test_act_projection_bounds_only_hand_and_normalizes_quaternion() -> None:
@@ -121,7 +208,11 @@ def test_act_projection_bounds_only_hand_and_normalizes_quaternion() -> None:
     actions[1, 47] = 1.3
     actions[:, 48:50] = [[-12.0, 40.0], [20.0, -5.0]]
 
-    projected = _project_canonical_actions(actions)
+    projected = project_canonical_actions(
+        actions,
+        policy_type="act",
+        clip_hands=True,
+    )
 
     assert projected[0, 36] == 0.0
     assert projected[1, 47] == 1.0

@@ -222,8 +222,10 @@ class PolicyServer:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Serve ReplayPolicy or a LeRobot ACT checkpoint")
-    parser.add_argument("--backend", choices=("replay", "act"), default="replay")
+    parser = argparse.ArgumentParser(
+        description="Serve ReplayPolicy or a supported LeRobot checkpoint"
+    )
+    parser.add_argument("--backend", choices=("replay", "lerobot"), default="replay")
     parser.add_argument("--dataset-root", type=Path)
     parser.add_argument("--repo-id")
     parser.add_argument("--episode", type=int, default=0)
@@ -231,8 +233,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--chunk-size", type=int, default=15)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--temporal-ensemble-coeff", type=float, default=0.01)
-    parser.add_argument("--no-temporal-ensemble", action="store_true")
+    parser.add_argument("--act-temporal-ensemble-coeff", type=float, default=0.01)
+    parser.add_argument("--no-act-temporal-ensemble", action="store_true")
     parser.add_argument("--bind", default="tcp://127.0.0.1:5555")
     parser.add_argument("--log-level", default="INFO")
     return parser
@@ -257,14 +259,16 @@ def main() -> None:
         )
     else:
         if args.checkpoint is None:
-            parser.error("act backend requires --checkpoint")
+            parser.error("lerobot backend requires --checkpoint")
         from lerobot_teleopit.policy.lerobot_policy import LeRobotPolicy
 
         policy = LeRobotPolicy(
             args.checkpoint,
             device=args.device,
-            temporal_ensemble_coeff=(
-                None if args.no_temporal_ensemble else args.temporal_ensemble_coeff
+            act_temporal_ensemble_coeff=(
+                None
+                if args.no_act_temporal_ensemble
+                else args.act_temporal_ensemble_coeff
             ),
         )
     PolicyServer(PolicyService(policy), bind=args.bind).run()
