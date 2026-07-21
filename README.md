@@ -66,13 +66,35 @@ uv run teleopit-policy-server \
 
 服务只提供 `ping`、`describe`、`reset` 和 `get_action`，默认仅绑定 localhost，没有远程 `kill`。`reset` 建立唯一活动 session；`get_action` 要求该 session 内严格递增的 sequence id。
 
+## 统一训练入口
+
+ACT 和 GR00T N1.7 使用同一个训练入口；policy profile 提供各模型的稳定默认值，公共的
+数据集、设备、日志、checkpoint 和 manifest 流程只维护一份：
+
+```bash
+bash scripts/train.sh \
+  --policy act \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0
+
+bash scripts/train.sh \
+  --policy groot \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0
+```
+
+用 `--dry-run` 可以只查看完整的 Accelerate/LeRobot 命令。模型专属高级参数统一通过
+可重复的 `--policy-arg NAME=VALUE` 传入。入口设计、默认值和新增 policy 的步骤见
+[`docs/training-entrypoint.md`](docs/training-entrypoint.md)。
+
 ## ACT 训练与服务
 
 正式训练默认使用 ImageNet 预训练 ResNet18、50 帧（1.67 秒）动作 horizon、
 全部 episode。训练入口只接受命名参数，必须显式指定数据集：
 
 ```bash
-bash scripts/train_act.sh \
+bash scripts/train.sh \
+  --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0
 ```
@@ -82,7 +104,8 @@ bash scripts/train_act.sh \
 权重。四卡 DDP 和 SwanLab logging 示例：
 
 ```bash
-bash scripts/train_act.sh \
+bash scripts/train.sh \
+  --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
   --batch-size-per-device 8 \
@@ -134,20 +157,29 @@ ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHa
 
 当前 `groot` adapter 只接受 LeRobot 0.6.0 的 GR00T N1.7 checkpoint；默认基础模型是
 `nvidia/GR00T-N1.7-3B`，N1.5 会被拒绝。Teleopit 的 68D state 和 50D action
-由 N1.7 的 132D 上限自动 padding。微调完成后先生成 manifest，再通过同一个通用入口服务：
+由 N1.7 的 132D 上限自动 padding。统一训练入口会在微调成功后自动生成 manifest：
 
 ```bash
-uv run teleopit-policy-manifest \
-  --checkpoint outputs/train/groot_teleopit/checkpoints/last/pretrained_model \
-  --checkpoint-id groot-n17-teleopit \
-  --dataset-repo-id local/teleopit_v3
+bash scripts/train.sh \
+  --policy groot \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0 \
+  --steps 10 \
+  --save-every 10
+```
 
+上面是集成冒烟；GR00T profile 的正式默认值是 10,000 steps。训练成功后入口会自动生成
+manifest，不需要再手动执行 manifest 命令。上面这次冒烟可直接启动：
+
+```bash
 uv run teleopit-policy-server \
   --backend lerobot \
-  --checkpoint outputs/train/groot_teleopit/checkpoints/last/pretrained_model \
+  --checkpoint outputs/train/groot_teleopit_v3_h40_10/checkpoints/last/pretrained_model \
   --device cuda \
   --bind tcp://127.0.0.1:5555
 ```
+
+对已有的外部 checkpoint，仍可单独执行 `teleopit-policy-manifest`。
 
 GR00T adapter 会把请求中的 `task` 交给官方 N1.7 preprocessor，并严格拒绝超出
 canonical hand `[0,1]` 域的输出。依赖、微调约束和 artifact 要求见

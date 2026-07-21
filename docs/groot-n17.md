@@ -36,38 +36,46 @@ processor steps without loading the model.
 
 ## Fine-tuning entry point
 
-GR00T keeps LeRobot's official training CLI because its model-specific options should not be forced
-through the production ACT launcher. A minimal single-GPU integration run is:
+GR00T uses the same public launcher as ACT. A minimal single-GPU integration run is:
 
 ```bash
-uv run --extra dataset --extra train --extra groot lerobot-train \
-  --dataset.repo_id=local/teleopit_v3 \
-  --dataset.root=data/lerobot/teleopit_v3 \
-  --dataset.video_backend=pyav \
-  --dataset.return_uint8=true \
-  --policy.type=groot \
-  --policy.base_model_path=nvidia/GR00T-N1.7-3B \
-  --policy.embodiment_tag=new_embodiment \
-  --policy.chunk_size=40 \
-  --policy.n_action_steps=40 \
-  --policy.device=cuda \
-  --policy.push_to_hub=false \
-  --output_dir=outputs/train/groot_teleopit \
-  --job_name=groot_teleopit \
-  --batch_size=1 \
-  --steps=10 \
-  --save_checkpoint=true \
-  --save_freq=10 \
-  --wandb.enable=false
+bash scripts/train.sh \
+  --policy groot \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0 \
+  --steps 10 \
+  --save-every 10
 ```
 
 Ten steps verify integration only. The current five-episode dataset is too small to establish GR00T
-policy quality. Increase steps and select trainable backbone components only after the complete
-dataset, memory use, and saved processor statistics have been inspected.
+policy quality. The profile defaults to 10,000 steps, batch size 1, a 40-step native N1.7 horizon,
+and checkpoints every 1,000 steps. Inspect the exact LeRobot command without downloading weights:
+
+```bash
+bash scripts/train.sh \
+  --policy groot \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --dry-run
+```
+
+Advanced model fields do not expand the stable common CLI. Override them explicitly when needed:
+
+```bash
+bash scripts/train.sh \
+  --policy groot \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --policy-arg base_model_path=/models/GR00T-N1.7-3B \
+  --policy-arg tune_top_llm_layers=2
+```
+
+The launcher still delegates model construction, preprocessing, optimization, DDP, and checkpoint
+serialization to LeRobot. After every successful run it writes the resolved Teleopit config and one
+validated policy manifest into the final checkpoint.
 
 ## Serving
 
-Attach a manifest after successful fine-tuning:
+The unified training entry creates the manifest automatically. Attach one manually only for an
+external checkpoint:
 
 ```bash
 uv run teleopit-policy-manifest \

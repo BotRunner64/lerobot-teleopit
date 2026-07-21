@@ -193,6 +193,18 @@ def test_groot_n15_manifest_is_rejected(tmp_path: Path) -> None:
         )
 
 
+def test_groot_manifest_rejects_horizon_beyond_n17_native_limit(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    _write_checkpoint(checkpoint, chunk_size=41, policy_type="groot")
+
+    with pytest.raises(ValueError, match=r"chunk_size must be in \[1, 40\]"):
+        PolicyManifest.create(
+            checkpoint,
+            checkpoint_id="groot-too-long",
+            dataset_repo_id="local/teleopit_v3",
+        )
+
+
 def test_jpeg_decoder_requires_exact_camera_size(tmp_path: Path) -> None:
     path = tmp_path / "small.jpg"
     Image.fromarray(np.zeros((24, 32, 3), dtype=np.uint8)).save(path, format="JPEG")

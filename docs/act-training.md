@@ -1,9 +1,8 @@
 # ACT training
 
-Teleopit ACT training has one public parameter interface: `teleopit-train-act`. The
-`scripts/train_act.sh` wrapper only selects the uv extras and forwards its arguments. Training
-parameters are named command-line options; positional arguments and training environment variables
-are not supported.
+Teleopit training has one public interface: `teleopit-train --policy <type>`. The canonical shell
+wrapper is `scripts/train.sh`. Training parameters are named command-line options; positional
+arguments and training environment variables are not supported.
 
 ## Setup
 
@@ -21,7 +20,8 @@ so installing the extra does not create or upload an experiment log.
 Single GPU, using CUDA device 0:
 
 ```bash
-bash scripts/train_act.sh \
+bash scripts/train.sh \
+  --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
   --steps 150000 \
@@ -31,7 +31,8 @@ bash scripts/train_act.sh \
 Four-GPU DDP training with SwanLab:
 
 ```bash
-bash scripts/train_act.sh \
+bash scripts/train.sh \
+  --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
   --steps 150000 \
@@ -43,7 +44,8 @@ bash scripts/train_act.sh \
 Inspect the fully resolved configuration and Accelerate command without creating an output:
 
 ```bash
-bash scripts/train_act.sh \
+bash scripts/train.sh \
+  --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1 \
   --dry-run
@@ -52,7 +54,8 @@ bash scripts/train_act.sh \
 CPU is intended for launcher smoke tests, not production ACT training:
 
 ```bash
-bash scripts/train_act.sh \
+bash scripts/train.sh \
+  --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices cpu \
   --steps 2
@@ -81,11 +84,19 @@ ACT policy:
 
 - `--chunk-size` defaults to 50 and is restricted to the protocol range 1 through 50.
 - `--action-steps` defaults to 3 and cannot exceed `--chunk-size`.
-- `--vision-backbone` defaults to `resnet18`.
-- `--pretrained-backbone-weights` defaults to
+- The `vision_backbone` profile field defaults to `resnet18`.
+- The `pretrained_backbone_weights` profile field defaults to
   `ResNet18_Weights.IMAGENET1K_V1`.
 
-Run `bash scripts/train_act.sh --help` for the complete interface.
+Run `bash scripts/train.sh --help` for the complete interface. ACT backbone overrides use the same
+model-specific escape hatch as other policies, for example:
+
+```bash
+bash scripts/train.sh \
+  --policy act \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --policy-arg vision_backbone=resnet34
+```
 
 ## Distributed semantics
 

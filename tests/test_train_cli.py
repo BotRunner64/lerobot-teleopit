@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from lerobot_teleopit.training import cli
-from lerobot_teleopit.training.config import ActTrainConfig, DeviceSelection
+from lerobot_teleopit.training.config import DeviceSelection, TrainConfig
+from lerobot_teleopit.training.profiles import get_training_profile
 
 
 def _dataset(root: Path) -> Path:
@@ -19,46 +20,137 @@ def _dataset(root: Path) -> Path:
     return dataset
 
 
-def _config(tmp_path: Path, **overrides: object) -> ActTrainConfig:
+def _config(
+    tmp_path: Path,
+    *,
+    policy_type: str = "act",
+    **overrides: object,
+) -> TrainConfig:
+    profile = get_training_profile(policy_type)
     values: dict[str, object] = {
+        "policy_type": policy_type,
+        "policy_options": profile.resolve_policy_options(()),
         "dataset_root": _dataset(tmp_path),
         "dataset_repo_id": "local/teleopit_v3",
         "output_dir": tmp_path / "output",
-        "run_name": "act_teleopit_v3_h50_10",
+        "run_name": f"{policy_type}_teleopit_v3_h{profile.default_chunk_size}_10",
         "steps": 10,
-        "chunk_size": 50,
-        "action_steps": 3,
-        "batch_size_per_device": 8,
-        "workers_per_device": 4,
+        "chunk_size": profile.default_chunk_size,
+        "action_steps": profile.default_action_steps,
+        "batch_size_per_device": profile.default_batch_size,
+        "workers_per_device": profile.default_workers,
         "save_every": 5,
         "seed": 1000,
         "devices": DeviceSelection.parse("0"),
         "precision": "no",
         "logger": "none",
         "logger_mode": "online",
-        "project": "teleopit-act",
+        "project": profile.default_project,
         "log_checkpoints": False,
-        "vision_backbone": "resnet18",
-        "pretrained_backbone_weights": cli.DEFAULT_BACKBONE_WEIGHTS,
         "dry_run": False,
     }
     values.update(overrides)
-    return ActTrainConfig(**values)  # type: ignore[arg-type]
+    return TrainConfig(**values)  # type: ignore[arg-type]
 
 
-def test_named_arguments_resolve_defaults(tmp_path: Path) -> None:
+def test_act_named_arguments_resolve_profile_defaults(tmp_path: Path) -> None:
     dataset = _dataset(tmp_path)
     args = cli.build_parser().parse_args(
-        ["--dataset-root", str(dataset), "--devices", "0,2", "--steps", "20"]
+        [
+            "--policy",
+            "act",
+            "--dataset-root",
+            str(dataset),
+            "--devices",
+            "0,2",
+            "--steps",
+            "20",
+        ]
     )
 
     config = cli.config_from_args(args, cwd=tmp_path)
 
     assert config.dataset_repo_id == "local/teleopit_v3"
     assert config.run_name == "act_teleopit_v3_h50_20"
+    assert config.chunk_size == 50
+    assert config.action_steps == 3
     assert config.devices.gpu_ids == (0, 2)
     assert config.world_size == 2
     assert config.global_batch_size == 16
+
+
+def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
+    dataset = _dataset(tmp_path)
+    args = cli.build_parser().parse_args(
+        ["--policy", "groot", "--dataset-root", str(dataset), "--steps", "10"]
+    )
+
+    config = cli.config_from_args(args, cwd=tmp_path)
+    command = cli.build_launch_command(config, python_executable="python-test")
+
+    assert config.run_name == "groot_teleopit_v3_h40_10"
+    assert config.batch_size_per_device == 1
+    assert config.chunk_size == config.action_steps == 40
+    assert "--policy.type=groot" in command
+    assert "--policy.base_model_path=nvidia/GR00T-N1.7-3B" in command
+    assert "--policy.embodiment_tag=new_embodiment" in command
+    assert "--policy.use_bf16=true" in command
+    assert "--policy.max_steps=10" in command
+
+
+def test_policy_arg_overrides_profile_without_duplicating_cli_options(tmp_path: Path) -> None:
+    dataset = _dataset(tmp_path)
+    args = cli.build_parser().parse_args(
+        [
+            "--policy",
+            "groot",
+            "--dataset-root",
+            str(dataset),
+            "--policy-arg",
+            "base_model_path=/models/groot-n17",
+            "--policy-arg",
+            "tune_top_llm_layers=2",
+        ]
+    )
+
+    config = cli.config_from_args(args, cwd=tmp_path)
+    command = cli.build_launch_command(config, python_executable="python-test")
+
+    assert "--policy.base_model_path=/models/groot-n17" in command
+    assert "--policy.tune_top_llm_layers=2" in command
+    assert "--policy.base_model_path=nvidia/GR00T-N1.7-3B" not in command
+
+
+def test_reserved_or_duplicate_policy_args_are_rejected() -> None:
+    with pytest.raises(ValueError, match="managed"):
+        cli.parse_policy_overrides(["chunk_size=10"])
+    with pytest.raises(ValueError, match="managed"):
+        cli.parse_policy_overrides(["max_steps=20"])
+    with pytest.raises(ValueError, match="Duplicate"):
+        cli.parse_policy_overrides(["tune_llm=true", "tune_llm=false"])
+
+
+def test_act_backbone_can_be_overridden_with_policy_arg(tmp_path: Path) -> None:
+    dataset = _dataset(tmp_path)
+    args = cli.build_parser().parse_args(
+        [
+            "--policy",
+            "act",
+            "--dataset-root",
+            str(dataset),
+            "--policy-arg",
+            "vision_backbone=resnet34",
+        ]
+    )
+
+    config = cli.config_from_args(args, cwd=tmp_path)
+
+    assert dict(config.policy_options)["vision_backbone"] == "resnet34"
+
+
+def test_groot_rejects_horizon_beyond_n17_native_limit(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r"\[1, 40\].*GR00T N1.7"):
+        _config(tmp_path, policy_type="groot", chunk_size=41, action_steps=40)
 
 
 def test_multi_gpu_command_uses_one_process_per_explicit_device(tmp_path: Path) -> None:
@@ -113,6 +205,7 @@ def test_dry_run_does_not_create_output(tmp_path: Path, capsys: pytest.CaptureFi
     assert result is None
     assert not output.exists()
     stdout = capsys.readouterr().out
+    assert "Training ACT policy" in stdout
     assert "8 per device, 8 global" in stdout
     assert "python-test -m accelerate.commands.launch" in stdout
 
@@ -133,7 +226,7 @@ def test_failed_training_does_not_write_postprocessing_files(tmp_path: Path) -> 
 def test_success_writes_resolved_config_and_one_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = _config(tmp_path)
+    config = _config(tmp_path, policy_type="groot")
     calls: list[tuple[Path, str, str]] = []
 
     def run(command: list[str], *, check: bool) -> SimpleNamespace:
@@ -158,15 +251,17 @@ def test_success_writes_resolved_config_and_one_manifest(
     assert calls == [
         (
             config.checkpoint_dir,
-            "act_teleopit_v3_h50_10-step-10",
+            "groot_teleopit_v3_h40_10-step-10",
             "local/teleopit_v3",
         )
     ]
     document = json.loads(
         (config.output_dir / "teleopit_train_config.json").read_text(encoding="utf-8")
     )
+    assert document["policy_type"] == "groot"
+    assert document["policy_options"]["base_model_path"] == "nvidia/GR00T-N1.7-3B"
     assert document["world_size"] == 1
-    assert document["global_batch_size"] == 8
+    assert document["global_batch_size"] == 1
 
 
 def test_checkpoint_upload_requires_wandb(tmp_path: Path) -> None:

@@ -1,10 +1,12 @@
-"""Validated configuration for the Teleopit ACT training launcher."""
+"""Validated configuration for the unified Teleopit training launcher."""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+from lerobot_teleopit.training.profiles import get_training_profile
 
 LOGGERS = ("none", "wandb", "swanlab", "both")
 LOGGER_MODES = ("online", "offline")
@@ -47,7 +49,9 @@ class DeviceSelection:
 
 
 @dataclass(frozen=True)
-class ActTrainConfig:
+class TrainConfig:
+    policy_type: str
+    policy_options: tuple[tuple[str, str], ...]
     dataset_root: Path
     dataset_repo_id: str
     output_dir: Path
@@ -65,19 +69,20 @@ class ActTrainConfig:
     logger_mode: str
     project: str
     log_checkpoints: bool
-    vision_backbone: str
-    pretrained_backbone_weights: str
     dry_run: bool = False
 
     def __post_init__(self) -> None:
+        profile = get_training_profile(self.policy_type)
         _positive("steps", self.steps)
         _positive("chunk_size", self.chunk_size)
         _positive("action_steps", self.action_steps)
         _positive("batch_size_per_device", self.batch_size_per_device)
         _non_negative("workers_per_device", self.workers_per_device)
         _positive("save_every", self.save_every)
-        if self.chunk_size > 50:
-            raise ValueError("--chunk-size must be in [1, 50] for the Teleopit protocol")
+        if self.chunk_size > profile.max_chunk_size:
+            raise ValueError(
+                f"--chunk-size must be in [1, {profile.max_chunk_size}] for {profile.display_name}"
+            )
         if self.action_steps > self.chunk_size:
             raise ValueError("--action-steps must not exceed --chunk-size")
         repo_id_parts = self.dataset_repo_id.split("/")
@@ -100,10 +105,10 @@ class ActTrainConfig:
             raise ValueError("--project must not be empty when a logger is enabled")
         if self.log_checkpoints and self.logger not in {"wandb", "both"}:
             raise ValueError("--log-checkpoints requires --logger=wandb or --logger=both")
-        if not self.vision_backbone.strip():
-            raise ValueError("--vision-backbone must not be empty")
-        if not self.pretrained_backbone_weights.strip():
-            raise ValueError("--pretrained-backbone-weights must not be empty")
+
+    @property
+    def profile_name(self) -> str:
+        return get_training_profile(self.policy_type).display_name
 
     @property
     def world_size(self) -> int:
@@ -129,10 +134,12 @@ class ActTrainConfig:
         document = asdict(self)
         document["dataset_root"] = str(self.dataset_root)
         document["output_dir"] = str(self.output_dir)
+        document["policy_options"] = dict(self.policy_options)
         document["devices"] = {
             "cpu": self.devices.cpu,
             "gpu_ids": list(self.devices.gpu_ids),
         }
+        document["profile_name"] = self.profile_name
         document["world_size"] = self.world_size
         document["global_batch_size"] = self.global_batch_size
         return document

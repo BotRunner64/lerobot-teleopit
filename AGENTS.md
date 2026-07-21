@@ -19,8 +19,8 @@ dependency.
 
 - Temporal ACT chunk aggregation:
   [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)
-- Production ACT training entry point:
-  [`scripts/train_act.sh`](scripts/train_act.sh)
+- Unified ACT/GR00T training entry point:
+  [`scripts/train.sh`](scripts/train.sh)
 
 ## External implementation references
 

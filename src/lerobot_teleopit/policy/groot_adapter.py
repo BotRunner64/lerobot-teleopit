@@ -20,6 +20,7 @@ from lerobot_teleopit.policy.base import ACTION_DIM, OBSERVATION_DIM, Observatio
 
 class GrootAdapter(PolicyAdapter):
     policy_type = "groot"
+    max_action_horizon = 40
 
     @classmethod
     def validate_checkpoint(cls, root: Path, config: dict[str, Any]) -> None:
@@ -28,6 +29,26 @@ class GrootAdapter(PolicyAdapter):
             raise ValueError("GR00T N1.5 checkpoints are not supported; use GR00T N1.7")
         cls._validate_dimension(config, "max_state_dim", OBSERVATION_DIM)
         cls._validate_dimension(config, "max_action_dim", ACTION_DIM)
+        chunk_size = config.get("chunk_size")
+        n_action_steps = config.get("n_action_steps")
+        if (
+            not isinstance(chunk_size, int)
+            or isinstance(chunk_size, bool)
+            or not 1 <= chunk_size <= cls.max_action_horizon
+        ):
+            raise ValueError(
+                f"GR00T N1.7 chunk_size must be in [1, {cls.max_action_horizon}], "
+                f"got {chunk_size!r}"
+            )
+        if (
+            not isinstance(n_action_steps, int)
+            or isinstance(n_action_steps, bool)
+            or not 1 <= n_action_steps <= chunk_size
+        ):
+            raise ValueError(
+                "GR00T N1.7 n_action_steps must be in [1, chunk_size], "
+                f"got {n_action_steps!r}"
+            )
         pre_steps = processor_step_names(root, "policy_preprocessor.json")
         post_steps = processor_step_names(root, "policy_postprocessor.json")
         required_pre = {"groot_n1_7_pack_inputs_v1", "groot_n1_7_vlm_encode_v1"}
