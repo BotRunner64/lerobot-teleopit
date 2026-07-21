@@ -63,28 +63,36 @@ uv run teleopit-policy-server \
 ## ACT 训练与服务
 
 正式训练默认使用 ImageNet 预训练 ResNet18、50 帧（1.67 秒）动作 horizon、
-全部 episode：
-
-```bash
-bash scripts/train_act.sh
-```
-
-默认数据集为 `data/lerobot/pick_and_place_cup`，训练 150,000 steps，每 25,000
-steps 保存一次 checkpoint，并在训练完成后自动生成 `policy_manifest.json`。首次运行会由
-torchvision 下载 ImageNet ResNet18 权重。可用三个位置参数覆盖数据集、输出目录和训练步数：
+全部 episode。训练入口只接受命名参数，必须显式指定数据集：
 
 ```bash
 bash scripts/train_act.sh \
-  data/lerobot/pick_and_place_cup \
-  outputs/train/act_pick_and_place_cup_h50_150000 \
-  150000
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0
 ```
 
-数据集 repo id 根据目录名自动记录为 `local/<dataset-directory>`。
+默认训练 150,000 steps，每 25,000 steps 保存一次 checkpoint，并在全部训练进程成功后
+自动生成一次 `policy_manifest.json`。首次运行会由 torchvision 下载 ImageNet ResNet18
+权重。四卡 DDP 和 SwanLab logging 示例：
 
-常用环境变量包括 `BATCH_SIZE`、`SAVE_FREQ`、`WANDB_ENABLE`、`DEVICE`、
-`CHUNK_SIZE` 和 `N_ACTION_STEPS`。正式部署支持的
-`CHUNK_SIZE` 范围为 1 到 50，默认 50；修改 horizon 后必须重新训练。
+```bash
+bash scripts/train_act.sh \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0,1,2,3 \
+  --batch-size-per-device 8 \
+  --logger swanlab \
+  --project teleopit-act
+```
+
+`--batch-size-per-device` 是每个训练进程的 batch size；启动器会打印乘以设备数量后的
+global batch。数据集 repo id 根据目录名自动记录为 `local/<dataset-directory>`。
+`--devices` 要求显式填写 GPU 编号，也支持用于冒烟检查的 `cpu`。
+
+训练参数不再从环境变量或位置参数读取。`--logger` 支持 `none`、`wandb`、`swanlab`
+和 `both`，默认 `none`；API key 仍通过对应服务的环境变量提供。正式部署支持的
+`--chunk-size` 范围为 1 到 50，默认 50；修改 horizon 后必须重新训练。完整参数、
+分布式语义和日志说明见
+[`docs/act-training.md`](docs/act-training.md)。
 
 已有 ACT checkpoint 可单独附加 manifest：
 
