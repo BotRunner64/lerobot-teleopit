@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -85,6 +86,25 @@ def test_groot_batch_preserves_language_task(tmp_path) -> None:
     assert batch["task"] == "pick up the cup"
     assert tuple(batch["observation.images.d435i_rgb"].shape) == (3, 480, 640)
     assert tuple(batch["observation.state"].shape) == (68,)
+
+
+def test_shared_batch_canonicalizes_equivalent_state_quaternions(tmp_path) -> None:
+    torch = pytest.importorskip("torch")
+    adapter = GrootAdapter(_config(), _manifest())
+    positive = _observation(tmp_path)
+    positive.state[58:62] = [0.5, -0.5, -0.5, -0.5]
+    negative = replace(positive, state=positive.state.copy())
+    negative.state[58:62] *= -1.0
+
+    positive_batch = adapter.build_batch(positive, torch)
+    negative_batch = adapter.build_batch(negative, torch)
+
+    torch.testing.assert_close(
+        positive_batch["observation.state"],
+        negative_batch["observation.state"],
+    )
+    np.testing.assert_array_equal(positive.state[58:62], [0.5, -0.5, -0.5, -0.5])
+    np.testing.assert_array_equal(negative.state[58:62], [-0.5, 0.5, 0.5, 0.5])
 
 
 def test_groot_output_is_strict_about_hand_domain(tmp_path) -> None:

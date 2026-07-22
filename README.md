@@ -159,6 +159,32 @@ aggregation。它兼容 `high_level_policy.replan_steps=3`；主机和 Teleopit 
 
 ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHand closure 投影到 canonical `[0,1]`。它不会裁剪根、关节或 OpenNeck 值；硬件限位与 watchdog 仍由 Teleopit 执行。非有限值、错误签名、近零四元数或 manifest/checkpoint 不匹配都会直接拒绝。
 
+### 现场诊断录制
+
+为了复现真机上“动作执行一段时间后保持不动”的问题，可以给同一个服务命令增加：
+
+```bash
+  --record-dir outputs/policy-recordings
+```
+
+录制默认关闭；启用后，每次启动会在该目录下新建一个 `run-*` 目录，并在日志中打印其
+完整路径。每次 `reset` 对应一个 session，逐个 `get_action` 异步保存：
+
+- 请求中的原始 JPEG 字节、canonical `float32[68]` state 和板载单调时间戳；
+- 经过 adapter 与 temporal aggregation 后、实际放进响应的 canonical
+  `float32[T,50]` action chunk；
+- 服务端接收时间、推理耗时、请求序号、错误和用于快速判断 chunk 是否趋于静止的统计量。
+
+索引位于 `events.jsonl`，具体数组位于各 session 的 `requests/*.npz`。录制不增加或修改
+任何网络字段，磁盘写入由有界后台队列完成；如果磁盘跟不上，会在日志及最终
+`server_stop` 事件中报告丢弃数量。结束实验时用 `Ctrl-C` 正常停止服务，待日志出现
+`Policy diagnostic recording closed` 后，把整个 `run-*` 目录保留下来。文件包含现场相机
+画面和机器人状态，应按敏感实验数据处理。
+
+该录制能确认“服务器收到了什么、最终返回了什么”；它不能单独证明板载端实际接受或执行
+了哪一帧。如果录制中的 action 持续变化而机器人不动，排查重点应转向 Teleopit 的调度、
+限位或 watchdog。
+
 ## GR00T N1.7
 
 当前 `groot` adapter 只接受 LeRobot 0.6.0 的 GR00T N1.7 checkpoint；默认基础模型是

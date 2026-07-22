@@ -104,7 +104,7 @@ def build_standard_batch(
     include_task: bool,
 ) -> dict[str, object]:
     image = decode_jpeg(observation.jpeg_image)
-    state = np.asarray(observation.state, dtype=np.float32)
+    state = np.asarray(observation.state, dtype=np.float32).copy()
     if state.shape != (OBSERVATION_DIM,) or not np.all(np.isfinite(state)):
         raise PolicyError(
             f"Policy observation.state must be finite float32[{OBSERVATION_DIM}], got {state.shape}"
@@ -114,9 +114,14 @@ def build_standard_batch(
         raise PolicyError(
             f"Policy observation base quaternion norm must be near 1, got {quaternion_norm:.6g}"
         )
+    # q and -q encode the same rotation, but the learned policy normalizes their
+    # components as ordinary scalars. Match the w-positive convention used by
+    # the training observation states before passing the state to LeRobot.
+    if state[58] < 0.0:
+        state[58:62] *= -1.0
     batch: dict[str, object] = {
         image_key: torch.from_numpy(image).permute(2, 0, 1).contiguous().float() / 255.0,
-        STATE_KEY: torch.from_numpy(state.copy()),
+        STATE_KEY: torch.from_numpy(state),
     }
     if include_task:
         batch["task"] = observation.task

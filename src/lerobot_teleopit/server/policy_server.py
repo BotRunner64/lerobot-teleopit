@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from lerobot_teleopit.policy.base import (
     MAX_ACTION_HORIZON,
     OBSERVATION_DIM,
     OBSERVATION_SCHEMA,
+    Observation,
     Policy,
     PolicyDescription,
     PolicyError,
@@ -31,6 +33,7 @@ from lerobot_teleopit.server.messages import (
     parse_reset,
     require_empty_data,
 )
+from lerobot_teleopit.server.recorder import PolicyRecorder
 from lerobot_teleopit.server.serializer import (
     ProtocolError,
     encode_float32_array,
@@ -41,13 +44,21 @@ from lerobot_teleopit.server.serializer import (
 LOGGER = logging.getLogger(__name__)
 
 
+@dataclass
+class _RequestContext:
+    received_wall_time_ns: int
+    received_monotonic_ns: int
+    observation: Observation | None = None
+
+
 class PolicyService:
     """Pure request/reply handler; transport loops are deliberately kept outside."""
 
-    def __init__(self, policy: Policy) -> None:
+    def __init__(self, policy: Policy, *, recorder: PolicyRecorder | None = None) -> None:
         self.policy = policy
         self.description = policy.describe()
         self._validate_description(self.description)
+        self.recorder = recorder
         self._active_session_id: str | None = None
         self._active_task: str | None = None
         self._last_sequence_id = -1
@@ -55,22 +66,37 @@ class PolicyService:
 
     def handle(self, payload: bytes) -> bytes:
         endpoint = "unknown"
+        context = _RequestContext(
+            received_wall_time_ns=time.time_ns(),
+            received_monotonic_ns=time.monotonic_ns(),
+        )
         try:
             message = unpack_message(payload, max_bytes=MAX_REQUEST_BYTES)
             envelope = parse_envelope(message)
             endpoint = envelope.endpoint
-            data = self._dispatch(endpoint, envelope.data)
+            data = self._dispatch(endpoint, envelope.data, context=context)
             reply = self._success(endpoint, data)
         except ProtocolError as exc:
+            self._record_error(endpoint, exc.code, exc.message, context)
             reply = self._error(endpoint, exc.code, exc.message)
         except PolicyError as exc:
-            reply = self._error(endpoint, "policy_error", str(exc))
+            message = str(exc)
+            self._record_error(endpoint, "policy_error", message, context)
+            reply = self._error(endpoint, "policy_error", message)
         except Exception:
             LOGGER.exception("Unhandled policy service failure for endpoint=%s", endpoint)
-            reply = self._error(endpoint, "internal_error", "The host policy service failed")
+            message = "The host policy service failed"
+            self._record_error(endpoint, "internal_error", message, context)
+            reply = self._error(endpoint, "internal_error", message)
         return pack_message(reply, max_bytes=MAX_RESPONSE_BYTES)
 
-    def _dispatch(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
+    def _dispatch(
+        self,
+        endpoint: str,
+        data: dict[str, Any],
+        *,
+        context: _RequestContext,
+    ) -> dict[str, Any]:
         if endpoint == "ping":
             require_empty_data(data, endpoint=endpoint)
             return {"ready": self.description.ready}
@@ -84,9 +110,11 @@ class PolicyService:
             self._active_task = task
             self._last_sequence_id = -1
             self._last_action_quaternion = None
+            self._start_recording_session(session_id, task)
             return {"session_id": session_id, "reset": True}
         if endpoint == "get_action":
             observation = parse_observation(data)
+            context.observation = observation
             if self._active_session_id is None:
                 raise ProtocolError("session_required", "reset must establish a session first")
             if observation.session_id != self._active_session_id:
@@ -110,7 +138,15 @@ class PolicyService:
             chunk = self.policy.get_action(observation)
             inference_ms = (time.perf_counter() - started) * 1000.0
             actions = self._validate_action_chunk(chunk.actions)
+            completed_monotonic_ns = time.monotonic_ns()
             self._last_sequence_id = observation.sequence_id
+            self._record_action(
+                observation,
+                actions,
+                inference_ms=inference_ms,
+                context=context,
+                completed_monotonic_ns=completed_monotonic_ns,
+            )
             LOGGER.info(
                 "get_action session=%s sequence=%d inference_ms=%.3f horizon=%d",
                 observation.session_id,
@@ -128,6 +164,66 @@ class PolicyService:
                 "server_inference_ms": float(inference_ms),
             }
         raise ProtocolError("unknown_endpoint", f"Unsupported endpoint {endpoint!r}")
+
+    def close(self) -> None:
+        if self.recorder is None:
+            return
+        try:
+            self.recorder.close()
+        except Exception:
+            LOGGER.exception("Failed to close policy diagnostic recorder")
+
+    def _start_recording_session(self, session_id: str, task: str) -> None:
+        if self.recorder is None:
+            return
+        try:
+            self.recorder.start_session(session_id, task)
+        except Exception:
+            LOGGER.exception("Failed to start policy diagnostic recording session")
+
+    def _record_action(
+        self,
+        observation: Observation,
+        actions: np.ndarray,
+        *,
+        inference_ms: float,
+        context: _RequestContext,
+        completed_monotonic_ns: int,
+    ) -> None:
+        if self.recorder is None:
+            return
+        try:
+            self.recorder.record_action(
+                observation,
+                actions,
+                inference_ms=inference_ms,
+                received_wall_time_ns=context.received_wall_time_ns,
+                received_monotonic_ns=context.received_monotonic_ns,
+                completed_monotonic_ns=completed_monotonic_ns,
+            )
+        except Exception:
+            LOGGER.exception("Failed to enqueue policy diagnostic action record")
+
+    def _record_error(
+        self,
+        endpoint: str,
+        code: str,
+        message: str,
+        context: _RequestContext,
+    ) -> None:
+        if self.recorder is None:
+            return
+        try:
+            self.recorder.record_error(
+                endpoint=endpoint,
+                code=code,
+                message=message,
+                observation=context.observation,
+                received_wall_time_ns=context.received_wall_time_ns,
+                received_monotonic_ns=context.received_monotonic_ns,
+            )
+        except Exception:
+            LOGGER.exception("Failed to enqueue policy diagnostic error record")
 
     def _validate_action_chunk(self, values: object) -> np.ndarray:
         try:
@@ -196,29 +292,35 @@ class PolicyServer:
         self.bind = bind
 
     def run(self) -> None:
+        context = None
+        socket = None
         try:
-            import zmq
-        except ImportError as exc:
-            raise RuntimeError(
-                "PolicyServer requires pyzmq; install the project dependencies"
-            ) from exc
-        context = zmq.Context()
-        socket = context.socket(zmq.REP)
-        socket.setsockopt(zmq.LINGER, 0)
-        socket.setsockopt(zmq.RCVHWM, 1)
-        socket.setsockopt(zmq.SNDHWM, 1)
-        socket.setsockopt(zmq.MAXMSGSIZE, MAX_REQUEST_BYTES)
-        socket.bind(self.bind)
-        LOGGER.info("Policy server listening on %s", self.bind)
-        try:
-            while True:
-                request = socket.recv()
-                socket.send(self.service.handle(request))
-        except KeyboardInterrupt:
-            LOGGER.info("Policy server stopped")
+            try:
+                import zmq
+            except ImportError as exc:
+                raise RuntimeError(
+                    "PolicyServer requires pyzmq; install the project dependencies"
+                ) from exc
+            context = zmq.Context()
+            socket = context.socket(zmq.REP)
+            socket.setsockopt(zmq.LINGER, 0)
+            socket.setsockopt(zmq.RCVHWM, 1)
+            socket.setsockopt(zmq.SNDHWM, 1)
+            socket.setsockopt(zmq.MAXMSGSIZE, MAX_REQUEST_BYTES)
+            socket.bind(self.bind)
+            LOGGER.info("Policy server listening on %s", self.bind)
+            try:
+                while True:
+                    request = socket.recv()
+                    socket.send(self.service.handle(request))
+            except KeyboardInterrupt:
+                LOGGER.info("Policy server stopped")
         finally:
-            socket.close()
-            context.term()
+            if socket is not None:
+                socket.close()
+            if context is not None:
+                context.term()
+            self.service.close()
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -235,6 +337,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--act-temporal-ensemble-coeff", type=float, default=0.01)
     parser.add_argument("--no-act-temporal-ensemble", action="store_true")
+    parser.add_argument(
+        "--record-dir",
+        type=Path,
+        help="record exact policy requests and final action chunks under this directory",
+    )
     parser.add_argument("--bind", default="tcp://127.0.0.1:5555")
     parser.add_argument("--log-level", default="INFO")
     return parser
@@ -271,7 +378,44 @@ def main() -> None:
                 else args.act_temporal_ensemble_coeff
             ),
         )
-    PolicyServer(PolicyService(policy), bind=args.bind).run()
+    policy_description = policy.describe()
+    recorder = None
+    if args.record_dir is not None:
+        recorder = PolicyRecorder(
+            args.record_dir,
+            policy_description,
+            runtime_config={
+                "backend": args.backend,
+                "dataset_root": (
+                    None if args.dataset_root is None else str(args.dataset_root.resolve())
+                ),
+                "repo_id": args.repo_id,
+                "episode": args.episode,
+                "start_frame": args.start_frame,
+                "chunk_size": args.chunk_size,
+                "checkpoint": (
+                    None if args.checkpoint is None else str(args.checkpoint.resolve())
+                ),
+                "device": args.device,
+                "act_temporal_ensemble_coeff": (
+                    None
+                    if policy_description.policy_type != "act"
+                    or args.no_act_temporal_ensemble
+                    else args.act_temporal_ensemble_coeff
+                ),
+                "bind": args.bind,
+            },
+        )
+    try:
+        service = PolicyService(policy, recorder=recorder)
+    except Exception:
+        if recorder is not None:
+            recorder.close()
+        raise
+    try:
+        PolicyServer(service, bind=args.bind).run()
+    finally:
+        service.close()
 
 
 if __name__ == "__main__":
