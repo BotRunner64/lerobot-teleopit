@@ -13,6 +13,7 @@ class TrainingProfile:
     display_name: str
     default_steps: int
     default_batch_size: int
+    default_gradient_accumulation_steps: int
     default_workers: int
     default_save_every: int
     default_chunk_size: int
@@ -37,6 +38,7 @@ _PROFILES = {
         display_name="ACT",
         default_steps=150_000,
         default_batch_size=8,
+        default_gradient_accumulation_steps=1,
         default_workers=4,
         default_save_every=25_000,
         default_chunk_size=50,
@@ -52,8 +54,9 @@ _PROFILES = {
     "groot": TrainingProfile(
         policy_type="groot",
         display_name="GR00T N1.7",
-        default_steps=10_000,
+        default_steps=20_000,
         default_batch_size=1,
+        default_gradient_accumulation_steps=8,
         default_workers=4,
         default_save_every=1_000,
         default_chunk_size=40,
@@ -70,6 +73,9 @@ _PROFILES = {
             ("tune_projector", "true"),
             ("tune_diffusion_model", "true"),
             ("tune_vlln", "true"),
+            ("optimizer_lr", "0.0001"),
+            ("optimizer_weight_decay", "0.00001"),
+            ("warmup_ratio", "0.05"),
         ),
     ),
 }

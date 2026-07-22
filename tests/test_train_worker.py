@@ -5,7 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from lerobot_teleopit.training.worker import configure_logger, is_main_process
+from lerobot_teleopit.training.worker import (
+    _read_int_option,
+    configure_logger,
+    is_main_process,
+)
 
 
 def test_main_process_uses_global_rank() -> None:
@@ -38,3 +42,10 @@ def test_both_logger_keeps_wandb_enabled(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_wandb_logger_does_not_import_swanlab(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delitem(sys.modules, "swanlab", raising=False)
     configure_logger("wandb", "online", main_process=True)
+
+
+def test_worker_reads_required_lerobot_batch_size() -> None:
+    assert _read_int_option(["--batch_size=8"], "--batch_size") == 8
+    assert _read_int_option(["--batch_size", "8"], "--batch_size") == 8
+    with pytest.raises(ValueError, match="Missing required"):
+        _read_int_option([], "--batch_size")

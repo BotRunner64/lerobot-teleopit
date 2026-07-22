@@ -7,18 +7,33 @@ resolved configuration, checkpoint naming, and deployable manifest creation.
 
 Policy-specific defaults live in the explicit registry in `training/profiles.py`. A profile is data,
 not a second training implementation: it selects the default horizon, batch size, steps, checkpoint
-frequency, project name, and LeRobot policy fields. ACT and GR00T both execute the same worker, which
-delegates the actual optimization and checkpoint serialization to LeRobot.
+frequency, project name, and LeRobot policy fields. ACT and GR00T both execute the same worker and
+use LeRobot's policy, optimizer, scheduler, DDP, and checkpoint components. The worker only adds the
+gradient-accumulation execution that LeRobot 0.6's loop lacks.
 
-Current defaults:
+Current defaults (steps and checkpoint intervals are optimizer updates):
 
-| Policy | Steps | Batch/device | Chunk | Executed actions | Save every |
-|---|---:|---:|---:|---:|---:|
-| ACT | 150,000 | 8 | 50 | 3 | 25,000 |
-| GR00T N1.7 | 10,000 | 1 | 40 | 40 | 1,000 |
+| Policy | Steps | Micro-batch/device | Accumulation | Global batch | Chunk | Executed actions | Save every |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ACT | 150,000 | 8 | 1 | `8 × world size` | 50 | 3 | 25,000 |
+| GR00T N1.7 | 20,000 | 1 | 8 | `8 × world size` | 40 | 40 | 1,000 |
 
-Common behavior has named options such as `--steps`, `--devices`, `--chunk-size`, `--logger`, and
-`--dry-run`. Less common model fields use repeated `--policy-arg NAME=VALUE`; the launcher forwards
+`--devices` is required at launch because GPU allocation is a runtime resource, not a policy
+default. With the GR00T defaults, four GPUs produce global batch 32 and eight GPUs produce global
+batch 64. Set `--gradient-accumulation-steps 4` on eight GPUs when an experiment specifically needs
+to preserve global batch 32.
+
+Training evaluation is disabled: the launcher fixes the environment evaluation frequency and
+held-out-dataset evaluation interval to zero and uses the complete dataset for training.
+
+When accumulation is greater than one, the worker splits the effective local batch before policy
+preprocessing. Each micro-batch therefore gets its own GR00T visual-token preprocessing and model
+forward pass. Gradient clipping, optimizer stepping, LR scheduling, logging step numbers, and
+checkpoint intervals happen once after all micro-batches have contributed.
+
+Common behavior has named options such as `--steps`, `--devices`,
+`--gradient-accumulation-steps`, `--chunk-size`, `--logger`, and `--dry-run`. Less common model
+fields use repeated `--policy-arg NAME=VALUE`; the launcher forwards
 them under LeRobot's `--policy.*` namespace while protecting fields managed by the common contract.
 This keeps the stable interface small without preventing model-specific experiments.
 

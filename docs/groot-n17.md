@@ -48,15 +48,35 @@ train-policy \
   --save-every 10
 ```
 
-Ten steps verify integration only. The current five-episode dataset is too small to establish GR00T
-policy quality. The profile defaults to 10,000 steps, batch size 1, a 40-step native N1.7 horizon,
-and checkpoints every 1,000 steps. Inspect the exact LeRobot command without downloading weights:
+Ten steps verify integration only. The production profile defaults to 20,000 optimizer updates,
+micro-batch 1 per device, 8-way gradient accumulation, a 40-step native N1.7 horizon, and checkpoints
+every 1,000 updates. Evaluation is disabled and all episodes remain in the training set. Device
+selection stays a required runtime argument. Four GPUs give effective global batch 32; eight GPUs
+give global batch 64, matching the standard
+`per-device batch × accumulation × world size` semantics.
+
+The optimizer defaults remain the N1.7 recipe: AdamW at `1e-4`, weight decay `1e-5`, gradient norm
+clip `1.0`, and cosine decay with 5% warmup (1,000 warmup updates in the 20,000-update run).
+
+Inspect the exact LeRobot command without downloading weights:
 
 ```bash
 train-policy \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0,1,2,3 \
   --dry-run
+```
+
+For eight GPUs, select all eight explicitly. Add `--gradient-accumulation-steps 4` only when the goal
+is to hold effective global batch at 32 instead of scaling it to 64:
+
+```bash
+train-policy \
+  --policy groot \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0,1,2,3,4,5,6,7 \
+  --gradient-accumulation-steps 4
 ```
 
 Advanced model fields do not expand the stable common CLI. Override them explicitly when needed:
@@ -65,13 +85,17 @@ Advanced model fields do not expand the stable common CLI. Override them explici
 train-policy \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0,1,2,3 \
   --policy-arg base_model_path=/models/GR00T-N1.7-3B \
   --policy-arg tune_top_llm_layers=2
 ```
 
-The launcher still delegates model construction, preprocessing, optimization, DDP, and checkpoint
-serialization to LeRobot. After every successful run it writes the resolved Teleopit config and one
-validated policy manifest into the final checkpoint.
+The worker splits each effective per-device batch before GR00T preprocessing, runs the eight
+micro-batches sequentially, and then performs one gradient clip, optimizer update, and scheduler
+update. Thus `--steps 20000`, `--save-every 1000`, and `policy.max_steps=20000` all use the same
+optimizer-update unit. Model construction, DDP, and checkpoint serialization remain LeRobot-owned.
+After every successful run the launcher writes the resolved Teleopit config and one validated policy
+manifest into the final checkpoint.
 
 ## Serving
 

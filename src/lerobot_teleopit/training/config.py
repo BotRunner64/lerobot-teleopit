@@ -60,6 +60,7 @@ class TrainConfig:
     chunk_size: int
     action_steps: int
     batch_size_per_device: int
+    gradient_accumulation_steps: int
     workers_per_device: int
     save_every: int
     seed: int
@@ -77,6 +78,7 @@ class TrainConfig:
         _positive("chunk_size", self.chunk_size)
         _positive("action_steps", self.action_steps)
         _positive("batch_size_per_device", self.batch_size_per_device)
+        _positive("gradient_accumulation_steps", self.gradient_accumulation_steps)
         _non_negative("workers_per_device", self.workers_per_device)
         _positive("save_every", self.save_every)
         if self.chunk_size > profile.max_chunk_size:
@@ -116,7 +118,13 @@ class TrainConfig:
 
     @property
     def global_batch_size(self) -> int:
-        return self.batch_size_per_device * self.world_size
+        return self.loader_batch_size_per_device * self.world_size
+
+    @property
+    def loader_batch_size_per_device(self) -> int:
+        """Samples consumed per device for one optimizer update."""
+
+        return self.batch_size_per_device * self.gradient_accumulation_steps
 
     @property
     def checkpoint_dir(self) -> Path:
@@ -141,6 +149,7 @@ class TrainConfig:
         }
         document["profile_name"] = self.profile_name
         document["world_size"] = self.world_size
+        document["loader_batch_size_per_device"] = self.loader_batch_size_per_device
         document["global_batch_size"] = self.global_batch_size
         return document
 

@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--steps", type=int)
     parser.add_argument("--batch-size-per-device", type=int)
+    parser.add_argument("--gradient-accumulation-steps", type=int)
     parser.add_argument("--workers-per-device", type=int)
     parser.add_argument("--save-every", type=int)
     parser.add_argument("--seed", type=int, default=1000)
@@ -62,8 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument(
         "--devices",
-        default="0",
-        help="cpu or comma-separated CUDA device identifiers (default: 0)",
+        required=True,
+        help="cpu or comma-separated CUDA device identifiers",
     )
     parser.add_argument("--precision", choices=PRECISIONS, default="no")
     parser.add_argument("--logger", choices=LOGGERS, default="none")
@@ -105,6 +106,11 @@ def config_from_args(args: argparse.Namespace, *, cwd: Path | None = None) -> Tr
             args.batch_size_per_device
             if args.batch_size_per_device is not None
             else profile.default_batch_size
+        ),
+        gradient_accumulation_steps=(
+            args.gradient_accumulation_steps
+            if args.gradient_accumulation_steps is not None
+            else profile.default_gradient_accumulation_steps
         ),
         workers_per_device=(
             args.workers_per_device
@@ -169,6 +175,8 @@ def build_launch_command(
             "lerobot_teleopit.training.worker",
             f"--teleopit-logger={config.logger}",
             f"--teleopit-logger-mode={config.logger_mode}",
+            f"--teleopit-micro-batch-size={config.batch_size_per_device}",
+            f"--teleopit-gradient-accumulation-steps={config.gradient_accumulation_steps}",
             f"--dataset.repo_id={config.dataset_repo_id}",
             f"--dataset.root={config.dataset_root}",
             "--dataset.video_backend=pyav",
@@ -188,12 +196,14 @@ def build_launch_command(
         [
             f"--output_dir={config.output_dir}",
             f"--job_name={config.run_name}",
-            f"--batch_size={config.batch_size_per_device}",
+            f"--batch_size={config.loader_batch_size_per_device}",
             f"--steps={config.steps}",
             f"--num_workers={config.workers_per_device}",
             f"--seed={config.seed}",
             "--log_freq=100",
             "--env_eval_freq=0",
+            "--eval_steps=0",
+            "--dataset.eval_split=0.0",
             "--save_checkpoint=true",
             f"--save_freq={config.save_every}",
             f"--wandb.enable={_bool(config.logger != 'none')}",
@@ -251,7 +261,9 @@ def _print_summary(config: TrainConfig) -> None:
     print(f"  devices: {config.devices.display} (world size {config.world_size})")
     print(
         "  batch: "
-        f"{config.batch_size_per_device} per device, {config.global_batch_size} global"
+        f"micro {config.batch_size_per_device} per device x "
+        f"accumulation {config.gradient_accumulation_steps} x world {config.world_size} "
+        f"= {config.global_batch_size} effective"
     )
     print(
         f"  steps: {config.steps}, horizon: {config.chunk_size}, precision: {config.precision}"

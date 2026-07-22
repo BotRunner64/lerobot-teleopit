@@ -86,7 +86,7 @@ train-policy \
 train-policy \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
-  --devices 0
+  --devices 0,1,2,3
 ```
 
 用 `--dry-run` 可以只查看完整的 Accelerate/LeRobot 命令。模型专属高级参数统一通过
@@ -119,9 +119,11 @@ train-policy \
   --project teleopit-act
 ```
 
-`--batch-size-per-device` 是每个训练进程的 batch size；启动器会打印乘以设备数量后的
-global batch。数据集 repo id 根据目录名自动记录为 `local/<dataset-directory>`。
-`--devices` 要求显式填写 GPU 编号，也支持用于冒烟检查的 `cpu`。
+`--batch-size-per-device` 是每个训练进程的 micro-batch size；有效 global batch 还会乘以
+`--gradient-accumulation-steps` 和设备数量，启动器会在训练前打印完整乘式。数据集 repo id
+根据目录名自动记录为 `local/<dataset-directory>`。
+`--devices` 必须按本次实际资源显式选择 GPU，也支持用于冒烟检查的 `cpu`；设备数量不属于
+policy profile。
 
 训练参数不再从环境变量或位置参数读取。`--logger` 支持 `none`、`wandb`、`swanlab`
 和 `both`，默认 `none`；API key 仍通过对应服务的环境变量提供。正式部署支持的
@@ -200,8 +202,10 @@ train-policy \
   --save-every 10
 ```
 
-上面是集成冒烟；GR00T profile 的正式默认值是 10,000 steps。训练成功后入口会自动生成
-manifest，不需要再手动执行 manifest 命令。上面这次冒烟可直接启动：
+上面是单卡集成冒烟；GR00T profile 的正式默认值是每卡 micro-batch 1、梯度累积 8 次、
+20,000 optimizer updates，每 1,000 updates 保存一次，且不做 eval。global batch 按官方
+语义等于 `1 × 8 × GPU 数`：4 卡为 32，8 卡为 64。训练成功后入口会自动生成 manifest，
+不需要再手动执行 manifest 命令。上面这次冒烟可直接启动：
 
 ```bash
 uv run teleopit-policy-server \

@@ -38,6 +38,7 @@ def _config(
         "chunk_size": profile.default_chunk_size,
         "action_steps": profile.default_action_steps,
         "batch_size_per_device": profile.default_batch_size,
+        "gradient_accumulation_steps": profile.default_gradient_accumulation_steps,
         "workers_per_device": profile.default_workers,
         "save_every": 5,
         "seed": 1000,
@@ -82,7 +83,16 @@ def test_act_named_arguments_resolve_profile_defaults(tmp_path: Path) -> None:
 def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
     dataset = _dataset(tmp_path)
     args = cli.build_parser().parse_args(
-        ["--policy", "groot", "--dataset-root", str(dataset), "--steps", "10"]
+        [
+            "--policy",
+            "groot",
+            "--dataset-root",
+            str(dataset),
+            "--devices",
+            "0,1,2,3",
+            "--steps",
+            "10",
+        ]
     )
 
     config = cli.config_from_args(args, cwd=tmp_path)
@@ -90,12 +100,60 @@ def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
 
     assert config.run_name == "groot_teleopit_v3_h40_10"
     assert config.batch_size_per_device == 1
+    assert config.gradient_accumulation_steps == 8
+    assert config.devices.gpu_ids == (0, 1, 2, 3)
+    assert config.loader_batch_size_per_device == 8
+    assert config.global_batch_size == 32
     assert config.chunk_size == config.action_steps == 40
     assert "--policy.type=groot" in command
     assert "--policy.base_model_path=nvidia/GR00T-N1.7-3B" in command
     assert "--policy.embodiment_tag=new_embodiment" in command
     assert "--policy.use_bf16=true" in command
+    assert "--policy.optimizer_lr=0.0001" in command
+    assert "--policy.optimizer_weight_decay=0.00001" in command
+    assert "--policy.warmup_ratio=0.05" in command
     assert "--policy.max_steps=10" in command
+    assert "--batch_size=8" in command
+    assert "--teleopit-micro-batch-size=1" in command
+    assert "--teleopit-gradient-accumulation-steps=8" in command
+    assert "--eval_steps=0" in command
+    assert "--dataset.eval_split=0.0" in command
+
+
+@pytest.mark.parametrize(
+    ("devices", "world_size", "global_batch_size"),
+    [
+        ("0,1,2,3", 4, 32),
+        ("0,1,2,3,4,5,6,7", 8, 64),
+    ],
+)
+def test_groot_production_defaults_scale_with_runtime_world_size(
+    tmp_path: Path,
+    devices: str,
+    world_size: int,
+    global_batch_size: int,
+) -> None:
+    dataset = _dataset(tmp_path)
+    args = cli.build_parser().parse_args(
+        ["--policy", "groot", "--dataset-root", str(dataset), "--devices", devices]
+    )
+
+    config = cli.config_from_args(args, cwd=tmp_path)
+    command = cli.build_launch_command(config, python_executable="python-test")
+
+    assert config.steps == 20_000
+    assert config.world_size == world_size
+    assert config.batch_size_per_device == 1
+    assert config.gradient_accumulation_steps == 8
+    assert config.global_batch_size == global_batch_size
+    assert config.save_every == 1_000
+    assert f"--num_processes={world_size}" in command
+    assert "--multi_gpu" in command
+    assert f"--gpu_ids={devices}" in command
+    assert "--batch_size=8" in command
+    assert "--steps=20000" in command
+    assert "--policy.max_steps=20000" in command
+    assert "--save_freq=1000" in command
 
 
 def test_policy_arg_overrides_profile_without_duplicating_cli_options(tmp_path: Path) -> None:
@@ -106,6 +164,8 @@ def test_policy_arg_overrides_profile_without_duplicating_cli_options(tmp_path: 
             "groot",
             "--dataset-root",
             str(dataset),
+            "--devices",
+            "0",
             "--policy-arg",
             "base_model_path=/models/groot-n17",
             "--policy-arg",
@@ -138,6 +198,8 @@ def test_act_backbone_can_be_overridden_with_policy_arg(tmp_path: Path) -> None:
             "act",
             "--dataset-root",
             str(dataset),
+            "--devices",
+            "0",
             "--policy-arg",
             "vision_backbone=resnet34",
         ]
@@ -201,6 +263,19 @@ def test_cpu_rejects_mixed_precision(tmp_path: Path) -> None:
         )
 
 
+def test_gradient_accumulation_must_be_positive(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="gradient-accumulation-steps"):
+        _config(tmp_path, gradient_accumulation_steps=0)
+
+
+def test_device_selection_is_required_for_each_launch(tmp_path: Path) -> None:
+    dataset = _dataset(tmp_path)
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(
+            ["--policy", "groot", "--dataset-root", str(dataset)]
+        )
+
+
 @pytest.mark.parametrize("devices", ["", "0,", "0,0", "-1", "all", "cuda"])
 def test_invalid_device_specs_are_rejected(devices: str) -> None:
     with pytest.raises(ValueError):
@@ -226,7 +301,7 @@ def test_dry_run_does_not_create_output(tmp_path: Path, capsys: pytest.CaptureFi
     assert not output.exists()
     stdout = capsys.readouterr().out
     assert "Training ACT policy" in stdout
-    assert "8 per device, 8 global" in stdout
+    assert "micro 8 per device x accumulation 1 x world 1 = 8 effective" in stdout
     assert "python-test -m accelerate.commands.launch" in stdout
 
 
@@ -281,7 +356,9 @@ def test_success_writes_resolved_config_and_one_manifest(
     assert document["policy_type"] == "groot"
     assert document["policy_options"]["base_model_path"] == "nvidia/GR00T-N1.7-3B"
     assert document["world_size"] == 1
-    assert document["global_batch_size"] == 1
+    assert document["gradient_accumulation_steps"] == 8
+    assert document["loader_batch_size_per_device"] == 8
+    assert document["global_batch_size"] == 8
 
 
 def test_checkpoint_upload_requires_wandb(tmp_path: Path) -> None:

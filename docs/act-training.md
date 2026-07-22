@@ -75,7 +75,8 @@ Dataset and output:
 Training:
 
 - `--steps` defaults to 150,000 optimizer updates.
-- `--batch-size-per-device` defaults to 8.
+- `--batch-size-per-device` is the micro-batch and defaults to 8.
+- `--gradient-accumulation-steps` defaults to 1.
 - `--workers-per-device` defaults to 4 DataLoader workers in every rank.
 - `--save-every` defaults to 25,000 updates.
 - `--precision` is one of `no`, `fp16`, or `bf16`; it defaults to `no`.
@@ -96,19 +97,19 @@ model-specific escape hatch as other policies, for example:
 train-policy \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0 \
   --policy-arg vision_backbone=resnet34
 ```
 
 ## Distributed semantics
 
-`--devices` accepts `cpu` or an explicit comma-separated CUDA device list. The safe default is `0`;
-multiple CUDA devices select DDP automatically.
+`--devices` is required and accepts `cpu` or an explicit comma-separated CUDA device list. Multiple
+CUDA devices select DDP automatically.
 
-`--batch-size-per-device` is the per-rank batch size. The launcher prints the effective global batch
-before starting:
+The launcher prints micro-batch × accumulation × world size before starting:
 
 ```text
-global batch = batch size per device x number of devices
+global batch = micro-batch per device x accumulation steps x number of devices
 ```
 
 `--steps` remains the number of optimizer updates. Increasing the GPU count therefore increases the
@@ -154,6 +155,6 @@ After successful training, the output contains the normal LeRobot checkpoints pl
 └── checkpoints/last/pretrained_model/policy_manifest.json
 ```
 
-The resolved launcher configuration records the selected devices, world size, per-device batch size,
-and effective global batch size. The deployable checkpoint contract remains `[T, 50]` actions at 30
-Hz and is unchanged by the launcher or logger choice.
+The resolved launcher configuration records the selected devices, world size, micro-batch,
+accumulation count, and effective global batch size. The deployable checkpoint contract remains
+`[T, 50]` actions at 30 Hz and is unchanged by the launcher or logger choice.
