@@ -17,7 +17,6 @@ from lerobot_teleopit.policy.adapter import (
     visual_feature_key,
 )
 from lerobot_teleopit.policy.base import Observation, PolicyError
-from lerobot_teleopit.policy.temporal_ensemble import TemporalChunkEnsembler
 
 LOGGER = logging.getLogger(__name__)
 
@@ -25,33 +24,9 @@ LOGGER = logging.getLogger(__name__)
 class ActAdapter(PolicyAdapter):
     policy_type = "act"
 
-    def __init__(
-        self,
-        config: Any,
-        manifest: Any,
-        *,
-        temporal_ensemble_coeff: float | None = 0.01,
-    ) -> None:
+    def __init__(self, config: Any, manifest: Any) -> None:
         super().__init__(config, manifest)
         self._hand_projection_warning_emitted = False
-        self._temporal_ensembler = (
-            None
-            if temporal_ensemble_coeff is None
-            else TemporalChunkEnsembler(
-                chunk_size=manifest.chunk_size,
-                action_fps=manifest.dataset_fps,
-                coefficient=temporal_ensemble_coeff,
-            )
-        )
-        if self._temporal_ensembler is None:
-            LOGGER.warning("ACT temporal chunk aggregation is disabled")
-        else:
-            LOGGER.info(
-                "ACT temporal chunk aggregation enabled: coefficient=%.6g horizon=%d fps=%d",
-                self._temporal_ensembler.coefficient,
-                self._temporal_ensembler.chunk_size,
-                self._temporal_ensembler.action_fps,
-            )
 
     @classmethod
     def validate_checkpoint(cls, root: Path, config: dict[str, Any]) -> None:
@@ -93,12 +68,8 @@ class ActAdapter(PolicyAdapter):
             include_task=False,
         )
 
-    def reset(self, policy: Any) -> None:
-        super().reset(policy)
-        if self._temporal_ensembler is not None:
-            self._temporal_ensembler.reset()
-
     def adapt_actions(self, values: object, observation: Observation) -> np.ndarray:
+        del observation
         actions = unwrap_action_chunk(
             values,
             policy_type=self.policy_type,
@@ -123,17 +94,4 @@ class ActAdapter(PolicyAdapter):
         except ValueError as exc:
             raise PolicyError(f"ACT produced an invalid canonical action chunk: {exc}") from exc
         self._hand_projection_warning_emitted |= hand_requires_projection
-        if self._temporal_ensembler is not None:
-            try:
-                canonical = self._temporal_ensembler.update(
-                    canonical,
-                    source_timestamp_ns=observation.onboard_monotonic_timestamp_ns,
-                )
-                canonical = project_canonical_actions(
-                    canonical,
-                    policy_type=self.policy_type,
-                    clip_hands=True,
-                )
-            except ValueError as exc:
-                raise PolicyError(f"ACT temporal chunk aggregation failed: {exc}") from exc
         return canonical

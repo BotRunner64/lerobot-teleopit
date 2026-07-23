@@ -18,7 +18,6 @@ class LeRobotPolicy:
         checkpoint: str | Path,
         *,
         device: str = "cuda",
-        act_temporal_ensemble_coeff: float | None = 0.01,
     ) -> None:
         self._checkpoint = Path(checkpoint).expanduser().resolve()
         self.manifest = PolicyManifest.load(self._checkpoint)
@@ -29,12 +28,9 @@ class LeRobotPolicy:
         if config.type != self.manifest.policy_type:
             raise ValueError(
                 f"Checkpoint policy type {config.type!r} != manifest {self.manifest.policy_type!r}"
-            )
+        )
         adapter_class = get_adapter_class(config.type)
-        adapter_kwargs: dict[str, object] = {}
-        if config.type == "act":
-            adapter_kwargs["temporal_ensemble_coeff"] = act_temporal_ensemble_coeff
-        self._adapter: PolicyAdapter = adapter_class(config, self.manifest, **adapter_kwargs)
+        self._adapter: PolicyAdapter = adapter_class(config, self.manifest)
         self._adapter.validate_config()
 
         policy = policy_class.from_pretrained(
@@ -61,7 +57,7 @@ class LeRobotPolicy:
             policy_type=self.manifest.policy_type,
             policy_id=self.manifest.checkpoint_id,
             dataset_fps=self.manifest.dataset_fps,
-            max_action_horizon=self.manifest.chunk_size,
+            max_action_horizon=self.manifest.n_action_steps,
         )
 
     def reset(self, session_id: str, task: str) -> None:
@@ -87,7 +83,10 @@ class LeRobotPolicy:
                 f"{type(physical).__name__}, expected Tensor"
             )
         actions = physical.detach().cpu().numpy()
-        return ActionChunk(actions=self._adapter.adapt_actions(actions, observation))
+        canonical = self._adapter.adapt_actions(actions, observation)
+        return ActionChunk(
+            actions=canonical[: self.manifest.n_action_steps].copy(),
+        )
 
 
 def _load_runtime_config(

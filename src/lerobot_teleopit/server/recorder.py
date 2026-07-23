@@ -86,8 +86,8 @@ class PolicyRecorder:
                     "jpeg_image": "uint8[N], exact request JPEG bytes",
                     "state": "float32[68]",
                     "actions": (
-                        "float32[T,50], final server response after policy adaptation and "
-                        "temporal aggregation"
+                        "float32[T,50], final synchronous server response after "
+                        "policy adaptation"
                     ),
                 },
             },

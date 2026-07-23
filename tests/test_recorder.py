@@ -58,7 +58,7 @@ def test_recorder_saves_exact_inputs_final_response_and_errors(tmp_path) -> None
     recorder = PolicyRecorder(
         tmp_path / "recordings",
         policy.describe(),
-        runtime_config={"act_temporal_ensemble_coeff": 0.01},
+        runtime_config={"device": "cuda"},
     )
     service = PolicyService(policy, recorder=recorder)
 
@@ -91,7 +91,7 @@ def test_recorder_saves_exact_inputs_final_response_and_errors(tmp_path) -> None
     assert server_metadata["format"] == RECORDING_FORMAT
     assert server_metadata["version"] == RECORDING_VERSION
     assert server_metadata["policy"]["dataset_fps"] == 30
-    assert server_metadata["runtime_config"]["act_temporal_ensemble_coeff"] == 0.01
+    assert server_metadata["runtime_config"]["device"] == "cuda"
 
     session_dirs = list((run_dir / "sessions").iterdir())
     assert len(session_dirs) == 1

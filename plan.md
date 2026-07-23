@@ -445,10 +445,9 @@ Actions are denormalized physical/canonical values. Never send LeRobot-normalize
 action tensors to Teleopit.
 
 `T` is in `[1, max_action_horizon]`; a replay tail may be shorter than the
-configured maximum. `n_action_steps` is serialized by LeRobot but does not
-schedule this adapter because the host returns complete chunks through
-`predict_action_chunk()`; it is not a wire-protocol horizon. Teleopit's
-`high_level_policy.replan_steps` owns the request stride.
+configured maximum. For a learned policy, the host predicts the model's full
+`chunk_size` and returns only its leading `n_action_steps`. The reported
+`max_action_horizon` is therefore `n_action_steps`.
 
 ### Session and time rules
 
@@ -456,17 +455,18 @@ schedule this adapter because the host returns complete chunks through
   reconnects.
 - The server echoes the session and source observation identifiers.
 - The onboard client rejects results for old sessions or old observations.
-- Scheduling uses the echoed onboard monotonic timestamp. It must not assume the
-  host and onboard system clocks are synchronized.
-- Network and inference latency are measured by Teleopit and used to skip action
-  frames that are already stale.
+- The echoed onboard monotonic timestamp identifies the source observation; it
+  is not an action-timeline origin.
+- Teleopit starts each returned chunk when it receives and validates it. It
+  executes the whole chunk before sending the next observation.
 
 ### Transport behavior
 
 - A synchronous REP server is acceptable for the current implementation.
-- The onboard Teleopit client must call it from a background worker so the robot
-  control loop never blocks on network/model inference.
-- The onboard observation and result queues must be latest-only with capacity 1.
+- The onboard Teleopit client calls it from an isolated worker so the robot
+  control loop keeps sending its held safe reference during inference.
+- Exactly one observation may be outstanding. A new observation is published
+  only after the preceding returned chunk has finished.
 - A timed-out REQ socket must be recreated before the next request.
 - Payload and response size limits must be validated.
 - Bind addresses, ports, timeouts, and optional authentication must remain runtime
@@ -501,11 +501,8 @@ networking, scheduling, and low-level integration errors from model errors.
 - Converts the protocol observation to the exact LeRobot policy input.
 - Performs inference in the host LeRobot environment.
 - Applies LeRobot postprocessing/denormalization.
-- Returns a contiguous float32 action chunk with shape `[T, 50]`.
-- Aggregates overlapping ACT chunks by their echoed onboard source timestamps
-  before returning them. Scalar/vector fields use ACT exponential weights;
-  root quaternions use sign-aligned normalized weighted averaging. Reset clears
-  the bounded history. This host-only operation preserves the Teleopit protocol.
+- Returns a contiguous float32 action chunk with shape
+  `[n_action_steps, 50]`, except for shorter replay tails.
 - Rejects non-finite or near-zero root quaternions, normalizes valid
   quaternions, and enforces sign continuity within and across chunks.
 - Records and projects the unbounded ACT hand outputs into the canonical
@@ -542,13 +539,14 @@ teleopit/configs/sim2real_policy.yaml
 Teleopit integration behavior:
 
 1. Add a distinct `POLICY` robot mode.
-2. On entry, create a new session and reset the network client, cached chunks,
+2. On entry, create a new session and reset the network client, active chunk,
    reference timeline, policy/reference state, and yaw/XY alignment.
 3. Anchor the local reference to the current robot root pose using Teleopit's
    existing reference alignment logic.
-4. Sample one policy observation on each 30 Hz camera tick.
-5. Use a non-critical background worker for network requests.
-6. Cache and schedule valid action chunks on the onboard side.
+4. Sample one policy observation only when no request or action chunk is active.
+5. Use an isolated worker for the blocking network request.
+6. Execute every accepted action chunk completely at 30 Hz before requesting
+   the next observation.
 7. Send body action `[0:36]` through the existing reference timeline and motion
    tracker rather than directly to G1 motors.
 8. Convert hand action `[36:48]` back to LinkerHand commands.
@@ -567,9 +565,9 @@ Onboard safety requirements:
 - Maximum observation/result age.
 - Whole-chunk rejection for structural or logical mismatches.
 - Explicit rate limiting/interpolation after validation.
-- Cached-chunk continuation during short inference delays.
-- Hold the final validated reference only for a short configured grace period.
-- Automatic transition to `STANDING` after a policy/network watchdog timeout.
+- Hold the final validated reference while the single synchronous inference is
+  in flight.
+- Pause `POLICY` after a policy or network timeout.
 - Local `L1+R1 -> DAMPING` must remain available without host communication.
 
 The host must never be trusted as the final safety boundary.
@@ -701,7 +699,7 @@ integration. The goal is a correct, reproducible, safe end-to-end integration.
 
 ### Milestone 5: Closed-loop and real robot
 
-- Exercise async requests, latency skipping, cached chunks, and watchdogs.
+- Exercise the request-wait-execute cycle, inference holds, and watchdogs.
 - Validate sustained MuJoCo closed-loop execution.
 - Perform guarded real-robot testing from `STANDING`, with local damping and
   conservative limits enabled.

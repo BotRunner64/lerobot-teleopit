@@ -335,8 +335,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--chunk-size", type=int, default=15)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--act-temporal-ensemble-coeff", type=float, default=0.01)
-    parser.add_argument("--no-act-temporal-ensemble", action="store_true")
     parser.add_argument(
         "--record-dir",
         type=Path,
@@ -369,15 +367,7 @@ def main() -> None:
             parser.error("lerobot backend requires --checkpoint")
         from lerobot_teleopit.policy.lerobot_policy import LeRobotPolicy
 
-        policy = LeRobotPolicy(
-            args.checkpoint,
-            device=args.device,
-            act_temporal_ensemble_coeff=(
-                None
-                if args.no_act_temporal_ensemble
-                else args.act_temporal_ensemble_coeff
-            ),
-        )
+        policy = LeRobotPolicy(args.checkpoint, device=args.device)
     policy_description = policy.describe()
     recorder = None
     if args.record_dir is not None:
@@ -397,12 +387,6 @@ def main() -> None:
                     None if args.checkpoint is None else str(args.checkpoint.resolve())
                 ),
                 "device": args.device,
-                "act_temporal_ensemble_coeff": (
-                    None
-                    if policy_description.policy_type != "act"
-                    or args.no_act_temporal_ensemble
-                    else args.act_temporal_ensemble_coeff
-                ),
                 "bind": args.bind,
             },
         )

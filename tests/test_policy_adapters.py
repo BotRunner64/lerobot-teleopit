@@ -64,7 +64,7 @@ def test_registry_is_explicit_and_rejects_unknown_policy() -> None:
 
 def test_act_adapter_preserves_projection_behavior(tmp_path) -> None:
     manifest = SimpleNamespace(chunk_size=50, n_action_steps=3, dataset_fps=30)
-    adapter = ActAdapter(_act_config(), manifest, temporal_ensemble_coeff=None)
+    adapter = ActAdapter(_act_config(), manifest)
     actions = np.zeros((1, 50, 50), dtype=np.float32)
     actions[:, :, 3] = 2.0
     actions[:, :, 36:48] = 0.5
@@ -172,3 +172,53 @@ def test_shared_runtime_selects_groot_and_preserves_task(tmp_path, monkeypatch) 
         "reset": True,
         "task": "pick up the cup",
     }
+
+
+def test_shared_runtime_returns_only_synchronous_action_steps(tmp_path, monkeypatch) -> None:
+    torch = pytest.importorskip("torch")
+    config = _act_config()
+    config.device = "cpu"
+    config.use_amp = False
+    manifest = SimpleNamespace(
+        policy_type="act",
+        checkpoint_id="act-test",
+        chunk_size=50,
+        n_action_steps=3,
+        dataset_fps=30,
+    )
+
+    class FakePolicy:
+        def reset(self) -> None:
+            pass
+
+        def predict_action_chunk(self, batch):
+            del batch
+            actions = torch.zeros((1, 50, 50), dtype=torch.float32)
+            actions[:, :, 2] = 0.78
+            actions[:, :, 3] = 1.0
+            actions[:, :, 36:48] = 0.5
+            return actions
+
+    class FakePolicyClass:
+        @classmethod
+        def from_pretrained(cls, checkpoint, **kwargs):
+            del checkpoint, kwargs
+            return FakePolicy()
+
+    def make_processors(**kwargs):
+        del kwargs
+        return (lambda batch: batch), (lambda actions: actions)
+
+    monkeypatch.setattr(runtime_module.PolicyManifest, "load", lambda checkpoint: manifest)
+    monkeypatch.setattr(
+        runtime_module,
+        "_load_runtime_config",
+        lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
+    )
+
+    runtime = LeRobotPolicy(tmp_path / "checkpoint", device="cpu")
+    runtime.reset("session", "pick up the cup")
+    chunk = runtime.get_action(_observation(tmp_path, timestamp=2))
+
+    assert runtime.describe().max_action_horizon == 3
+    assert chunk.actions.shape == (3, 50)
