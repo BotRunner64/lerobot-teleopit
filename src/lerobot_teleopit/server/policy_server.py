@@ -336,6 +336,14 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
+        "--execution-horizon",
+        type=int,
+        help=(
+            "required for the lerobot backend; execute this many leading actions "
+            "from each model prediction"
+        ),
+    )
+    parser.add_argument(
         "--record-dir",
         type=Path,
         help="record exact policy requests and final action chunks under this directory",
@@ -345,16 +353,31 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _validate_backend_args(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+) -> None:
+    if args.backend == "replay":
+        if args.execution_horizon is not None:
+            parser.error("--execution-horizon is only valid with --backend lerobot")
+        if args.dataset_root is None or args.repo_id is None:
+            parser.error("replay backend requires --dataset-root and --repo-id")
+        return
+    if args.checkpoint is None:
+        parser.error("lerobot backend requires --checkpoint")
+    if args.execution_horizon is None:
+        parser.error("lerobot backend requires --execution-horizon")
+
+
 def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
+    _validate_backend_args(parser, args)
     logging.basicConfig(
         level=getattr(logging, args.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     if args.backend == "replay":
-        if args.dataset_root is None or args.repo_id is None:
-            parser.error("replay backend requires --dataset-root and --repo-id")
         policy: Policy = ReplayPolicy.from_lerobot(
             repo_id=args.repo_id,
             root=args.dataset_root,
@@ -363,11 +386,13 @@ def main() -> None:
             chunk_size=args.chunk_size,
         )
     else:
-        if args.checkpoint is None:
-            parser.error("lerobot backend requires --checkpoint")
         from lerobot_teleopit.policy.lerobot_policy import LeRobotPolicy
 
-        policy = LeRobotPolicy(args.checkpoint, device=args.device)
+        policy = LeRobotPolicy(
+            args.checkpoint,
+            device=args.device,
+            execution_horizon=args.execution_horizon,
+        )
     policy_description = policy.describe()
     recorder = None
     if args.record_dir is not None:
@@ -387,6 +412,7 @@ def main() -> None:
                     None if args.checkpoint is None else str(args.checkpoint.resolve())
                 ),
                 "device": args.device,
+                "execution_horizon": args.execution_horizon,
                 "bind": args.bind,
             },
         )

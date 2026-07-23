@@ -55,6 +55,19 @@ def _observation(tmp_path, *, timestamp: int = 1) -> Observation:
     )
 
 
+class _FakeGrootPreprocessor:
+    def __init__(self, *, action_horizon: int = 40, valid_action_horizon: int = 40) -> None:
+        self.steps = (
+            SimpleNamespace(
+                action_horizon=action_horizon,
+                valid_action_horizon=valid_action_horizon,
+            ),
+        )
+
+    def __call__(self, batch):
+        return batch
+
+
 def test_registry_is_explicit_and_rejects_unknown_policy() -> None:
     assert supported_policy_types() == ("act", "groot")
     assert get_adapter_class("groot") is GrootAdapter
@@ -131,12 +144,15 @@ def test_shared_runtime_selects_groot_and_preserves_task(tmp_path, monkeypatch) 
     observed: dict[str, object] = {}
 
     class FakePolicy:
+        def __init__(self, horizon: int) -> None:
+            self.horizon = horizon
+
         def reset(self) -> None:
             observed["reset"] = True
 
         def predict_action_chunk(self, batch):
             observed["task"] = batch["task"]
-            actions = torch.zeros((1, 40, 50), dtype=torch.float32)
+            actions = torch.zeros((1, self.horizon, 50), dtype=torch.float32)
             actions[:, :, 3] = 1.0
             actions[:, :, 36:48] = 0.5
             return actions
@@ -146,11 +162,12 @@ def test_shared_runtime_selects_groot_and_preserves_task(tmp_path, monkeypatch) 
         def from_pretrained(cls, checkpoint, **kwargs):
             observed["checkpoint"] = checkpoint
             observed["local_files_only"] = kwargs["local_files_only"]
-            return FakePolicy()
+            observed["runtime_n_action_steps"] = kwargs["config"].n_action_steps
+            return FakePolicy(kwargs["config"].n_action_steps)
 
     def make_processors(**kwargs):
         observed["processor_type"] = kwargs["policy_cfg"].type
-        return (lambda batch: batch), (lambda actions: actions)
+        return _FakeGrootPreprocessor(), (lambda actions: actions)
 
     monkeypatch.setattr(runtime_module.PolicyManifest, "load", lambda checkpoint: manifest)
     monkeypatch.setattr(
@@ -159,22 +176,72 @@ def test_shared_runtime_selects_groot_and_preserves_task(tmp_path, monkeypatch) 
         lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
     )
 
-    runtime = LeRobotPolicy(tmp_path / "checkpoint", device="cpu")
+    runtime = LeRobotPolicy(
+        tmp_path / "checkpoint",
+        device="cpu",
+        execution_horizon=15,
+    )
     runtime.reset("session", "pick up the cup")
     chunk = runtime.get_action(_observation(tmp_path, timestamp=2))
 
     assert runtime.describe().policy_type == "groot"
-    assert chunk.actions.shape == (40, 50)
+    assert runtime.describe().max_action_horizon == 15
+    assert chunk.actions.shape == (15, 50)
     assert observed == {
         "checkpoint": (tmp_path / "checkpoint").resolve(),
         "local_files_only": True,
         "processor_type": "groot",
+        "runtime_n_action_steps": 15,
         "reset": True,
         "task": "pick up the cup",
     }
 
 
-def test_shared_runtime_returns_only_synchronous_action_steps(tmp_path, monkeypatch) -> None:
+def test_shared_runtime_rejects_groot_horizon_beyond_processor_limit(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    torch = pytest.importorskip("torch")
+    config = _config()
+    config.device = "cpu"
+    config.use_amp = False
+    manifest = _manifest()
+    manifest.policy_type = "groot"
+    manifest.checkpoint_id = "groot-test"
+
+    class FakePolicyClass:
+        @classmethod
+        def from_pretrained(cls, checkpoint, **kwargs):
+            del checkpoint, kwargs
+            raise AssertionError("model must not load for an invalid execution horizon")
+
+    def make_processors(**kwargs):
+        del kwargs
+        return (
+            _FakeGrootPreprocessor(action_horizon=40, valid_action_horizon=16),
+            lambda actions: actions,
+        )
+
+    monkeypatch.setattr(runtime_module.PolicyManifest, "load", lambda checkpoint: manifest)
+    monkeypatch.setattr(
+        runtime_module,
+        "_load_runtime_config",
+        lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
+    )
+
+    with pytest.raises(ValueError, match=r"effective GR00T horizon 16"):
+        LeRobotPolicy(
+            tmp_path / "checkpoint",
+            device="cpu",
+            execution_horizon=17,
+        )
+    assert config.n_action_steps == 40
+
+
+def test_shared_runtime_execution_horizon_overrides_checkpoint_action_steps(
+    tmp_path,
+    monkeypatch,
+) -> None:
     torch = pytest.importorskip("torch")
     config = _act_config()
     config.device = "cpu"
@@ -194,7 +261,7 @@ def test_shared_runtime_returns_only_synchronous_action_steps(tmp_path, monkeypa
         def predict_action_chunk(self, batch):
             del batch
             actions = torch.zeros((1, 50, 50), dtype=torch.float32)
-            actions[:, :, 2] = 0.78
+            actions[0, :, 2] = torch.arange(50, dtype=torch.float32)
             actions[:, :, 3] = 1.0
             actions[:, :, 36:48] = 0.5
             return actions
@@ -216,9 +283,32 @@ def test_shared_runtime_returns_only_synchronous_action_steps(tmp_path, monkeypa
         lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
     )
 
-    runtime = LeRobotPolicy(tmp_path / "checkpoint", device="cpu")
+    runtime = LeRobotPolicy(
+        tmp_path / "checkpoint",
+        device="cpu",
+        execution_horizon=15,
+    )
     runtime.reset("session", "pick up the cup")
     chunk = runtime.get_action(_observation(tmp_path, timestamp=2))
 
-    assert runtime.describe().max_action_horizon == 3
-    assert chunk.actions.shape == (3, 50)
+    assert config.n_action_steps == 15
+    assert runtime.describe().max_action_horizon == 15
+    assert chunk.actions.shape == (15, 50)
+    np.testing.assert_array_equal(chunk.actions[:, 2], np.arange(15, dtype=np.float32))
+
+
+@pytest.mark.parametrize("execution_horizon", [0, 51, True, 1.5])
+def test_shared_runtime_rejects_invalid_execution_horizon(
+    tmp_path,
+    monkeypatch,
+    execution_horizon,
+) -> None:
+    manifest = SimpleNamespace(chunk_size=50)
+    monkeypatch.setattr(runtime_module.PolicyManifest, "load", lambda checkpoint: manifest)
+
+    with pytest.raises(ValueError, match=r"execution_horizon.*\[1, 50\]"):
+        LeRobotPolicy(
+            tmp_path / "checkpoint",
+            device="cpu",
+            execution_horizon=execution_horizon,
+        )

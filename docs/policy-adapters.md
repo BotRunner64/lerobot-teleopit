@@ -18,9 +18,11 @@ entry, its dependency extra, and contract tests. The server, network protocol, a
 runtime should not change.
 
 Do not add a new abstraction until at least two adapters need the same behavior. The shared runtime
-returns only the first `n_action_steps` from every model prediction so the onboard runtime can
-execute one complete chunk before requesting the next observation. Model-family-specific output
-projection remains in its adapter.
+requires an explicit deployment `execution_horizon` and returns that leading prefix so the onboard
+runtime can execute one complete chunk before requesting the next observation. `chunk_size` remains
+the checkpoint's trained prediction horizon, while the serialized `n_action_steps` remains part of
+the artifact signature and is overridden only in the in-memory runtime config. Model-family-specific
+output projection remains in its adapter.
 
 The manifest stores the common deployable contract and derives `policy_type` from LeRobot's
 `config.json`. Model hyperparameters and embodiment settings stay in that config instead of being

@@ -13,10 +13,15 @@ gradient-accumulation execution that LeRobot 0.6's loop lacks.
 
 Current defaults (steps and checkpoint intervals are optimizer updates):
 
-| Policy | Steps | Micro-batch/device | Accumulation | Global batch | Chunk | Executed actions | Save every |
+| Policy | Steps | Micro-batch/device | Accumulation | Global batch | Chunk | Checkpoint action steps | Save every |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | ACT | 150,000 | 8 | 1 | `8 × world size` | 50 | 3 | 25,000 |
 | GR00T N1.7 | 20,000 | 1 | 8 | `8 × world size` | 40 | 40 | 1,000 |
+
+`Chunk` is the trained prediction horizon. `Checkpoint action steps` is LeRobot's serialized native
+rollout default, not the host deployment horizon. Serving requires an explicit
+`--execution-horizon` in `[1, chunk_size]`; GR00T also caps it to the processor's effective action
+horizon.
 
 `--devices` is required at launch because GPU allocation is a runtime resource, not a policy
 default. With the GR00T defaults, four GPUs produce global batch 32 and eight GPUs produce global

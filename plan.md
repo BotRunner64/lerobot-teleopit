@@ -339,6 +339,10 @@ training_steps    = 150,000
 vision_backbone   = pretrained ImageNet ResNet18
 ```
 
+`chunk_size` determines the trained ACT decoder length. `n_action_steps` is
+serialized with the LeRobot checkpoint but does not fix the deployed response
+length; serving requires an explicit runtime `execution_horizon`.
+
 The current wire-protocol limit is 50 action frames. Training configuration may
 change without changing action semantics, but a horizon above 50 requires a
 coordinated protocol update in both repositories.
@@ -445,9 +449,9 @@ Actions are denormalized physical/canonical values. Never send LeRobot-normalize
 action tensors to Teleopit.
 
 `T` is in `[1, max_action_horizon]`; a replay tail may be shorter than the
-configured maximum. For a learned policy, the host predicts the model's full
-`chunk_size` and returns only its leading `n_action_steps`. The reported
-`max_action_horizon` is therefore `n_action_steps`.
+configured maximum. For a learned policy, the host predicts the checkpoint's
+trained `chunk_size` and returns its leading runtime `execution_horizon`.
+The reported `max_action_horizon` is therefore `execution_horizon`.
 
 ### Session and time rules
 
@@ -501,8 +505,9 @@ networking, scheduling, and low-level integration errors from model errors.
 - Converts the protocol observation to the exact LeRobot policy input.
 - Performs inference in the host LeRobot environment.
 - Applies LeRobot postprocessing/denormalization.
-- Returns a contiguous float32 action chunk with shape
-  `[n_action_steps, 50]`, except for shorter replay tails.
+- Requires an explicit runtime `execution_horizon` within the checkpoint
+  `chunk_size` and, for GR00T, its processor-effective action horizon; returns
+  a contiguous float32 action chunk with shape `[execution_horizon, 50]`.
 - Rejects non-finite or near-zero root quaternions, normalizes valid
   quaternions, and enforces sign continuity within and across chunks.
 - Records and projects the unbounded ACT hand outputs into the canonical

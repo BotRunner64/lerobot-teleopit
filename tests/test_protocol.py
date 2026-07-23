@@ -7,7 +7,11 @@ import pytest
 from lerobot_teleopit.policy.base import MAX_ACTION_HORIZON
 from lerobot_teleopit.policy.replay_policy import ReplayPolicy
 from lerobot_teleopit.server.messages import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES
-from lerobot_teleopit.server.policy_server import PolicyService, _build_parser
+from lerobot_teleopit.server.policy_server import (
+    PolicyService,
+    _build_parser,
+    _validate_backend_args,
+)
 from lerobot_teleopit.server.serializer import (
     decode_float32_array,
     encode_float32_array,
@@ -156,8 +160,40 @@ def test_malformed_msgpack_does_not_escape_handler() -> None:
 
 
 def test_server_cli_uses_one_lerobot_backend() -> None:
-    args = _build_parser().parse_args(["--backend", "lerobot", "--checkpoint", "model"])
+    parser = _build_parser()
+    args = parser.parse_args(
+        [
+            "--backend",
+            "lerobot",
+            "--checkpoint",
+            "model",
+            "--execution-horizon",
+            "15",
+        ]
+    )
     assert args.backend == "lerobot"
     assert str(args.checkpoint) == "model"
+    assert args.execution_horizon == 15
+    _validate_backend_args(parser, args)
+
+    missing_horizon = parser.parse_args(
+        ["--backend", "lerobot", "--checkpoint", "model"]
+    )
+    with pytest.raises(SystemExit):
+        _validate_backend_args(parser, missing_horizon)
+
+    replay_override = parser.parse_args(
+        [
+            "--dataset-root",
+            "data",
+            "--repo-id",
+            "local/test",
+            "--execution-horizon",
+            "15",
+        ]
+    )
+    with pytest.raises(SystemExit):
+        _validate_backend_args(parser, replay_override)
+
     with pytest.raises(SystemExit):
         _build_parser().parse_args(["--backend", "act"])

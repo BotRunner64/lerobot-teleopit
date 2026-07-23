@@ -85,7 +85,9 @@ Training:
 ACT policy:
 
 - `--chunk-size` defaults to 50 and is restricted to the protocol range 1 through 50.
-- `--action-steps` defaults to 3 and cannot exceed `--chunk-size`.
+- `--action-steps` defaults to 3 and cannot exceed `--chunk-size`. It is serialized as LeRobot's
+  native rollout default, but deployment requires an independent `--execution-horizon` and may
+  override it without retraining.
 - The `vision_backbone` profile field defaults to `resnet18`.
 - The `pretrained_backbone_weights` profile field defaults to
   `ResNet18_Weights.IMAGENET1K_V1`.

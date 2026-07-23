@@ -148,13 +148,17 @@ uv run teleopit-policy-server \
   --backend lerobot \
   --checkpoint outputs/train/act_pick_and_place_cup_h50_150000/checkpoints/last/pretrained_model \
   --device cuda \
+  --execution-horizon 15 \
   --bind tcp://127.0.0.1:5555
 ```
 
-服务使用严格的 chunk 同步推理。模型仍预测 `chunk_size` 帧，但服务只返回 checkpoint
-中 `n_action_steps` 指定的前缀；Teleopit 完整执行这段 30 Hz action 后才提交下一份观测。
-任意时刻只存在一个请求和一个执行中的 chunk，不做重叠预测、时间戳跳帧或 temporal
-ensemble。ACT 默认 `chunk_size=50`、`n_action_steps=3`；GR00T 默认两者均为 40。
+服务使用严格的 chunk 同步推理。`chunk_size` 是训练后不可随意改变的模型预测长度；
+`--execution-horizon` 是必填的部署参数，服务只返回预测中的这个前缀。Teleopit 完整执行
+这段 30 Hz action 后才提交下一份观测。任意时刻只存在一个请求和一个执行中的 chunk，
+不做重叠预测、时间戳跳帧或 temporal ensemble。ACT 的执行长度不得超过 checkpoint
+`chunk_size`；GR00T 还不得超过 processor 中的有效 action horizon。该参数不会修改
+checkpoint 或 manifest 中保存的原始 `n_action_steps`。ACT 的 `chunk_size` 默认是
+50；建议从 15 帧开始验证。
 
 ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHand closure 投影到 canonical `[0,1]`。它不会裁剪根、关节或 OpenNeck 值；硬件限位与 watchdog 仍由 Teleopit 执行。非有限值、错误签名、近零四元数或 manifest/checkpoint 不匹配都会直接拒绝。
 
@@ -170,7 +174,7 @@ ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHa
 完整路径。每次 `reset` 对应一个 session，逐个 `get_action` 保存：
 
 - 请求中的原始 JPEG 字节、canonical `float32[68]` state 和板载单调时间戳；
-- 经过 adapter 并裁到 `n_action_steps` 后、实际放进响应的 canonical
+- 经过 adapter 并裁到运行时 `execution_horizon` 后、实际放进响应的 canonical
   `float32[T,50]` action chunk；
 - 服务端接收时间、推理耗时、请求序号、错误和用于快速判断 chunk 是否趋于静止的统计量。
 
@@ -209,6 +213,7 @@ uv run teleopit-policy-server \
   --backend lerobot \
   --checkpoint outputs/train/groot_teleopit_v3_h40_10/checkpoints/last/pretrained_model \
   --device cuda \
+  --execution-horizon 40 \
   --bind tcp://127.0.0.1:5555
 ```
 

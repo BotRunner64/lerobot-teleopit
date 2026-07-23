@@ -115,10 +115,14 @@ Start the shared LeRobot backend:
 uv run teleopit-policy-server \
   --backend lerobot \
   --checkpoint /path/to/pretrained_model \
-  --device cuda
+  --device cuda \
+  --execution-horizon 40
 ```
 
 The adapter includes the request task in every inference batch, calls LeRobot's official GR00T
-preprocessor/model/postprocessor sequence, and returns the complete postprocessed action chunk.
-Unlike ACT, GR00T hand values are not clipped by the host adapter: an output outside the canonical
-`[0, 1]` closure range is rejected so an embodiment or normalization mismatch cannot be hidden.
+preprocessor/model/postprocessor sequence, and returns the requested leading action prefix. The
+deployment horizon is required explicitly and may not exceed the minimum of the checkpoint
+`chunk_size` and the processor's `action_horizon` and `valid_action_horizon`; the default N1.7
+configuration uses all 40 native frames. Unlike ACT, GR00T hand values are not clipped by the host
+adapter: an output outside the canonical `[0, 1]` closure range is rejected so an embodiment or
+normalization mismatch cannot be hidden.

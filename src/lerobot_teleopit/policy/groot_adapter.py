@@ -107,7 +107,7 @@ class GrootAdapter(PolicyAdapter):
         actions = unwrap_action_chunk(
             values,
             policy_type=self.policy_type,
-            horizon=self.manifest.n_action_steps,
+            horizon=self.config.n_action_steps,
         )
         try:
             return project_canonical_actions(
