@@ -334,7 +334,7 @@ observation_dim   = 68
 action_dim        = 50
 chunk_size        = 50
 n_action_steps    = 3
-batch_size        = 8
+batch_size        = 32
 training_steps    = 150,000
 vision_backbone   = pretrained ImageNet ResNet18
 ```

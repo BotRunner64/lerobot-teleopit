@@ -26,7 +26,7 @@ train-policy \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
   --steps 150000 \
-  --batch-size-per-device 8
+  --batch-size-per-device 32
 ```
 
 Four-GPU DDP training with SwanLab:
@@ -37,7 +37,7 @@ train-policy \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
   --steps 150000 \
-  --batch-size-per-device 8 \
+  --batch-size-per-device 32 \
   --logger swanlab \
   --project teleopit-act
 ```
@@ -75,7 +75,7 @@ Dataset and output:
 Training:
 
 - `--steps` defaults to 150,000 optimizer updates.
-- `--batch-size-per-device` is the micro-batch and defaults to 8.
+- `--batch-size-per-device` is the micro-batch and defaults to 32.
 - `--gradient-accumulation-steps` defaults to 1.
 - `--workers-per-device` defaults to 4 DataLoader workers in every rank.
 - `--save-every` defaults to 25,000 updates.

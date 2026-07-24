@@ -77,7 +77,7 @@ def test_act_named_arguments_resolve_profile_defaults(tmp_path: Path) -> None:
     assert config.action_steps == 3
     assert config.devices.gpu_ids == (0, 2)
     assert config.world_size == 2
-    assert config.global_batch_size == 16
+    assert config.global_batch_size == 64
 
 
 def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
@@ -229,7 +229,7 @@ def test_multi_gpu_command_uses_one_process_per_explicit_device(tmp_path: Path) 
     assert "--num_processes=2" in command
     assert "--multi_gpu" in command
     assert "--gpu_ids=1,3" in command
-    assert "--batch_size=8" in command
+    assert "--batch_size=32" in command
     assert "--wandb.enable=true" in command
     assert "--wandb.mode=offline" in command
     assert "--wandb.add_tags=false" in command
@@ -301,7 +301,7 @@ def test_dry_run_does_not_create_output(tmp_path: Path, capsys: pytest.CaptureFi
     assert not output.exists()
     stdout = capsys.readouterr().out
     assert "Training ACT policy" in stdout
-    assert "micro 8 per device x accumulation 1 x world 1 = 8 effective" in stdout
+    assert "micro 32 per device x accumulation 1 x world 1 = 32 effective" in stdout
     assert "python-test -m accelerate.commands.launch" in stdout
 
 

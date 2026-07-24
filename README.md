@@ -114,7 +114,7 @@ train-policy \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
-  --batch-size-per-device 8 \
+  --batch-size-per-device 32 \
   --logger swanlab \
   --project teleopit-act
 ```

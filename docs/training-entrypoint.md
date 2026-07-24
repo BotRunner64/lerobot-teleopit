@@ -15,7 +15,7 @@ Current defaults (steps and checkpoint intervals are optimizer updates):
 
 | Policy | Steps | Micro-batch/device | Accumulation | Global batch | Chunk | Checkpoint action steps | Save every |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| ACT | 150,000 | 8 | 1 | `8 × world size` | 50 | 3 | 25,000 |
+| ACT | 150,000 | 32 | 1 | `32 × world size` | 50 | 3 | 25,000 |
 | GR00T N1.7 | 20,000 | 1 | 8 | `8 × world size` | 40 | 40 | 1,000 |
 
 `Chunk` is the trained prediction horizon. `Checkpoint action steps` is LeRobot's serialized native
