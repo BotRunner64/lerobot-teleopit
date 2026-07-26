@@ -6,20 +6,28 @@ from pathlib import Path
 import av
 import h5py
 import numpy as np
+import pytest
 
 from lerobot_teleopit.data.converter import convert_dataset
 from lerobot_teleopit.data.source_schema import IMAGE_KEY
 
 
-def _write_video(path: Path, frames: int) -> None:
-    path.parent.mkdir(parents=True)
+def _write_video(
+    path: Path,
+    frames: int,
+    *,
+    width: int = 640,
+    height: int = 480,
+    fps: int = 30,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     with av.open(str(path), mode="w") as container:
-        stream = container.add_stream("libx264", rate=30)
-        stream.width = 640
-        stream.height = 480
+        stream = container.add_stream("libx264", rate=fps)
+        stream.width = width
+        stream.height = height
         stream.pix_fmt = "yuv420p"
         for index in range(frames):
-            image = np.full((480, 640, 3), index * 40, dtype=np.uint8)
+            image = np.full((height, width, 3), (index * 40) % 256, dtype=np.uint8)
             frame = av.VideoFrame.from_ndarray(image, format="rgb24")
             for packet in stream.encode(frame):
                 container.mux(packet)
@@ -125,7 +133,7 @@ def test_direct_v3_conversion_and_reload(tmp_path: Path, monkeypatch) -> None:
 
     assert report["episodes"] == 1
     assert report["frames"] == 2
-    assert report["validation"]["status"] == "passed"
+    assert report["video_encoder"]["vcodec"] == "h264"
     assert set(report) == {
         "format",
         "repo_id",
@@ -141,5 +149,53 @@ def test_direct_v3_conversion_and_reload(tmp_path: Path, monkeypatch) -> None:
         "episode_reports",
         "video_encoder",
         "versions",
-        "validation",
     }
+
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    dataset = LeRobotDataset(
+        repo_id="local/converter-test",
+        root=output,
+        video_backend="pyav",
+        return_uint8=True,
+    )
+    assert len(dataset) == 2
+    assert dataset.num_episodes == 1
+    assert tuple(dataset[0][IMAGE_KEY].shape) == (3, 480, 640)
+
+
+def test_conversion_rejects_video_frame_count_mismatch(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "source"
+    output = tmp_path / "output"
+    _write_source(source, frames=2)
+    _write_video(source / "videos" / "d435i_rgb" / "episode_000000.mp4", frames=1)
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf-cache"))
+
+    with pytest.raises(ValueError, match="has 1 decoded frames, expected 2"):
+        convert_dataset(
+            source_root=source,
+            output_root=output,
+            repo_id="local/frame-count-mismatch",
+        )
+
+
+def test_conversion_rejects_video_shape_mismatch(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "source"
+    output = tmp_path / "output"
+    _write_source(source, frames=2)
+    _write_video(
+        source / "videos" / "d435i_rgb" / "episode_000000.mp4",
+        frames=2,
+        width=320,
+        height=240,
+    )
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf-cache"))
+
+    with pytest.raises(ValueError, match="frame shape must be"):
+        convert_dataset(
+            source_root=source,
+            output_root=output,
+            repo_id="local/shape-mismatch",
+        )

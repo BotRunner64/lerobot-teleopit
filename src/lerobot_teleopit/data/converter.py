@@ -55,35 +55,16 @@ def convert_dataset(
     output = Path(output_root).expanduser().resolve()
     _prepare_output(source.root, output, force=force)
 
-    LOGGER.info(
-        "Preflighting %d episodes and %d frames before creating output",
-        len(source.episodes),
-        source.total_frames,
-    )
+    LOGGER.info("Preparing %d episodes and %d frames", len(source.episodes), source.total_frames)
     prepared = [
         _prepare_episode(episode, fps=source.fps, hand_calibration=hand_calibration)
         for episode in source.episodes
     ]
-    for episode in prepared:
-        decoded_frames = sum(
-            1
-            for _ in iter_rgb_frames(
-                episode.source.video_path,
-                expected_frames=episode.source.frames,
-                fps=source.fps,
-                image_shape=(480, 640, 3),
-            )
-        )
-        if decoded_frames != episode.source.frames:
-            raise AssertionError("iter_rgb_frames returned an unexpected frame count")
-        LOGGER.info(
-            "Preflight episode %06d: %d HDF5 rows and RGB frames",
-            episode.source.index,
-            episode.source.frames,
-        )
 
-    LeRobotDataset, RGBEncoderConfig = _lerobot_types()
+    LeRobotDataset, RGBEncoderConfig, VideoEncodingManager = _lerobot_types()
     features = _lerobot_features(source.schema)
+    rgb_encoder = RGBEncoderConfig(vcodec="h264", crf=23, preset="fast", g=2)
+    LOGGER.info("Encoding video with LeRobot streaming writer (%s)", rgb_encoder.vcodec)
     dataset = LeRobotDataset.create(
         repo_id=repo_id,
         root=output,
@@ -92,45 +73,40 @@ def convert_dataset(
         robot_type="unitree_g1_29dof",
         use_videos=True,
         video_backend="pyav",
-        rgb_encoder=RGBEncoderConfig(vcodec="h264", crf=23, preset="fast", g=2),
+        rgb_encoder=rgb_encoder,
+        streaming_encoding=True,
     )
-    for episode in prepared:
-        for frame_index, image in enumerate(
-            iter_rgb_frames(
-                episode.source.video_path,
-                expected_frames=episode.source.frames,
-                fps=source.fps,
-                image_shape=(480, 640, 3),
-            )
-        ):
-            dataset.add_frame(
-                {
-                    IMAGE_KEY: image,
-                    "observation.state": episode.localized_state[frame_index],
-                    "action": episode.canonical_action[frame_index],
-                    "task": episode.source.task,
-                }
-            )
-        dataset.save_episode(parallel_encoding=False)
-        LOGGER.info(
-            "Wrote LeRobot episode %06d (%d frames)",
-            episode.source.index,
-            episode.source.frames,
-        )
-    dataset.finalize()
 
-    validation = validate_generated_dataset(
-        output_root=output,
-        repo_id=repo_id,
-        prepared=prepared,
-        expected_fps=source.fps,
-    )
+    with VideoEncodingManager(dataset):
+        for episode in prepared:
+            for frame_index, image in enumerate(
+                iter_rgb_frames(
+                    episode.source.video_path,
+                    expected_frames=episode.source.frames,
+                    fps=source.fps,
+                    image_shape=(480, 640, 3),
+                )
+            ):
+                dataset.add_frame(
+                    {
+                        IMAGE_KEY: image,
+                        "observation.state": episode.localized_state[frame_index],
+                        "action": episode.canonical_action[frame_index],
+                        "task": episode.source.task,
+                    }
+                )
+            dataset.save_episode()
+            LOGGER.info(
+                "Wrote LeRobot episode %06d (%d frames)",
+                episode.source.index,
+                episode.source.frames,
+            )
+
     report = _conversion_report(
         source=source,
         output=output,
         repo_id=repo_id,
         prepared=prepared,
-        validation=validation,
     )
     (output / REPORT_FILENAME).write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -320,16 +296,17 @@ def iter_rgb_frames(
             raise ValueError(f"{path} has {count} decoded frames, expected {expected_frames}")
 
 
-def _lerobot_types() -> tuple[type[Any], type[Any]]:
+def _lerobot_types() -> tuple[type[Any], type[Any], type[Any]]:
     try:
         from lerobot.configs import RGBEncoderConfig
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from lerobot.datasets.video_utils import VideoEncodingManager
     except ImportError as exc:
         raise RuntimeError(
             "Conversion requires LeRobot dataset dependencies; "
             "install with `uv sync --extra dataset`"
         ) from exc
-    return LeRobotDataset, RGBEncoderConfig
+    return LeRobotDataset, RGBEncoderConfig, VideoEncodingManager
 
 
 def _lerobot_features(schema: dict[str, Any]) -> dict[str, dict[str, object]]:
@@ -369,81 +346,12 @@ def _lerobot_features(schema: dict[str, Any]) -> dict[str, dict[str, object]]:
     }
 
 
-def validate_generated_dataset(
-    *,
-    output_root: Path,
-    repo_id: str,
-    prepared: list[PreparedEpisode],
-    expected_fps: int,
-) -> dict[str, object]:
-    LeRobotDataset, _ = _lerobot_types()
-    dataset = LeRobotDataset(
-        repo_id=repo_id,
-        root=output_root,
-        video_backend="pyav",
-        return_uint8=True,
-    )
-    expected_frames = sum(item.source.frames for item in prepared)
-    if len(dataset) != expected_frames:
-        raise ValueError(f"Reloaded LeRobot frame count {len(dataset)} != {expected_frames}")
-    if dataset.num_episodes != len(prepared):
-        raise ValueError(
-            f"Reloaded LeRobot episode count {dataset.num_episodes} != {len(prepared)}"
-        )
-    if int(dataset.fps) != expected_fps:
-        raise ValueError(f"Reloaded LeRobot fps {dataset.fps} != {expected_fps}")
-
-    expected_actions = np.concatenate([item.canonical_action for item in prepared])
-    expected_states = np.concatenate([item.localized_state for item in prepared])
-    frame_offset = 0
-    for episode in prepared:
-        for _local_index in range(episode.source.frames):
-            item = dataset[frame_offset]
-            action = _to_numpy(item["action"])
-            state = _to_numpy(item["observation.state"])
-            image = item[IMAGE_KEY]
-            image_shape = tuple(int(value) for value in image.shape)
-            if action.shape != (50,) or state.shape != (68,) or image_shape != (3, 480, 640):
-                raise ValueError(
-                    f"Reloaded frame {frame_offset} has action={action.shape}, "
-                    f"state={state.shape}, image={image_shape}"
-                )
-            if item["task"] != episode.source.task:
-                raise ValueError(
-                    f"Reloaded frame {frame_offset} task {item['task']!r} "
-                    f"!= {episode.source.task!r}"
-                )
-            if not np.all(np.isfinite(action)) or not np.all(np.isfinite(state)):
-                raise ValueError(f"Reloaded frame {frame_offset} contains non-finite values")
-            if not np.array_equal(action, expected_actions[frame_offset]):
-                raise ValueError(f"Reloaded action differs at frame {frame_offset}")
-            if not np.array_equal(state, expected_states[frame_offset]):
-                raise ValueError(f"Reloaded state differs at frame {frame_offset}")
-            frame_offset += 1
-        LOGGER.info("Reloaded and validated episode %06d", episode.source.index)
-    return {
-        "status": "passed",
-        "episodes_iterated": len(prepared),
-        "frames_iterated": frame_offset,
-        "full_action_round_trip": True,
-        "all_images_decoded": True,
-    }
-
-
-def _to_numpy(value: object) -> np.ndarray:
-    detach = getattr(value, "detach", None)
-    if callable(detach):
-        value = detach().cpu().numpy()
-    return np.asarray(value)
-
-
 def _conversion_report(
     *,
     source: SourceDataset,
     output: Path,
     repo_id: str,
     prepared: list[PreparedEpisode],
-    validation: dict[str, object],
 ) -> dict[str, Any]:
     return {
         "format": "lerobot-teleopit-conversion-report",
@@ -469,14 +377,18 @@ def _conversion_report(
             }
             for item in prepared
         ],
-        "video_encoder": {"codec": "h264", "pixel_format": "yuv420p", "crf": 23},
+        "video_encoder": {
+            "vcodec": "h264",
+            "pixel_format": "yuv420p",
+            "crf": 23,
+            "gop": 2,
+        },
         "versions": {
             "lerobot_teleopit": _package_version("lerobot-teleopit"),
             "lerobot": _package_version("lerobot"),
             "repository_commit": _repository_commit(),
             "repository_dirty": _repository_dirty(),
         },
-        "validation": validation,
     }
 
 

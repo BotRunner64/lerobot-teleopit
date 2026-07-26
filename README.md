@@ -48,9 +48,10 @@ python scripts/convert_dataset.py \
   --repo-id local/teleopit_v3
 ```
 
-转换器先完整预检 schema、manifest、HDF5 和 MP4，再创建输出；它不会补帧、裁剪、
-重复或丢弃坏数据。输出非空时必须显式传入 `--force`。转换完成后会逐帧重载数据，
-并写入 `teleopit_conversion.json`。
+转换器严格校验 schema、manifest 和 HDF5，并在唯一一次输入视频解码中检查帧数、帧率和
+分辨率。视频通过 LeRobot 官方 streaming writer 和 H.264 编码器写入。输出非空时必须
+显式传入 `--force`。转换完成后直接写入 `teleopit_conversion.json`，不再重新加载或
+检查 LeRobot 输出。
 
 ## 训练
 
