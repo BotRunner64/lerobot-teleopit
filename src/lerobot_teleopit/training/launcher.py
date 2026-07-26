@@ -1,11 +1,9 @@
-"""Launch reproducible ACT or GR00T training through one Teleopit interface."""
+"""Core configuration and launch logic for Teleopit policy training."""
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
-import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -14,16 +12,10 @@ from typing import Any
 
 from lerobot_teleopit.policy.manifest import PolicyManifest
 from lerobot_teleopit.training.config import (
-    LOGGER_MODES,
-    LOGGERS,
-    PRECISIONS,
     DeviceSelection,
     TrainConfig,
 )
-from lerobot_teleopit.training.profiles import (
-    get_training_profile,
-    supported_training_policies,
-)
+from lerobot_teleopit.training.profiles import get_training_profile
 
 _POLICY_OPTION_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 _RESERVED_POLICY_OPTIONS = {
@@ -36,98 +28,81 @@ _RESERVED_POLICY_OPTIONS = {
 }
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--policy", choices=supported_training_policies(), required=True)
-    parser.add_argument("--dataset-root", type=Path, required=True)
-    parser.add_argument("--dataset-repo-id")
-    parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--run-name")
-
-    parser.add_argument("--steps", type=int)
-    parser.add_argument("--batch-size-per-device", type=int)
-    parser.add_argument("--gradient-accumulation-steps", type=int)
-    parser.add_argument("--workers-per-device", type=int)
-    parser.add_argument("--save-every", type=int)
-    parser.add_argument("--seed", type=int, default=1000)
-
-    parser.add_argument("--chunk-size", type=int)
-    parser.add_argument("--action-steps", type=int)
-    parser.add_argument(
-        "--policy-arg",
-        action="append",
-        default=[],
-        metavar="NAME=VALUE",
-        help="override one model-specific LeRobot policy field; may be repeated",
-    )
-
-    parser.add_argument(
-        "--devices",
-        required=True,
-        help="cpu or comma-separated CUDA device identifiers",
-    )
-    parser.add_argument("--precision", choices=PRECISIONS, default="no")
-    parser.add_argument("--logger", choices=LOGGERS, default="none")
-    parser.add_argument("--logger-mode", choices=LOGGER_MODES, default="online")
-    parser.add_argument("--project")
-    parser.add_argument("--log-checkpoints", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    return parser
-
-
-def config_from_args(args: argparse.Namespace, *, cwd: Path | None = None) -> TrainConfig:
+def resolve_train_config(
+    *,
+    policy_type: str,
+    dataset_root: str | Path,
+    devices: str,
+    dataset_repo_id: str | None = None,
+    output_dir: str | Path | None = None,
+    run_name: str | None = None,
+    steps: int | None = None,
+    batch_size_per_device: int | None = None,
+    gradient_accumulation_steps: int | None = None,
+    workers_per_device: int | None = None,
+    save_every: int | None = None,
+    seed: int = 1000,
+    chunk_size: int | None = None,
+    action_steps: int | None = None,
+    policy_args: Sequence[str] = (),
+    precision: str = "no",
+    logger: str = "none",
+    logger_mode: str = "online",
+    project: str | None = None,
+    log_checkpoints: bool = False,
+    dry_run: bool = False,
+    cwd: Path | None = None,
+) -> TrainConfig:
     base = Path.cwd() if cwd is None else cwd
-    profile = get_training_profile(args.policy)
-    dataset_root = _absolute_path(args.dataset_root, base)
-    dataset_name = dataset_root.name
-    steps = args.steps if args.steps is not None else profile.default_steps
-    chunk_size = (
-        args.chunk_size if args.chunk_size is not None else profile.default_chunk_size
+    profile = get_training_profile(policy_type)
+    dataset_path = _absolute_path(Path(dataset_root), base)
+    dataset_name = dataset_path.name
+    resolved_steps = steps if steps is not None else profile.default_steps
+    resolved_chunk_size = chunk_size if chunk_size is not None else profile.default_chunk_size
+    resolved_action_steps = (
+        action_steps if action_steps is not None else profile.default_action_steps
     )
-    action_steps = (
-        args.action_steps if args.action_steps is not None else profile.default_action_steps
+    resolved_repo_id = dataset_repo_id or f"local/{dataset_name}"
+    resolved_run_name = (
+        run_name or f"{policy_type}_{dataset_name}_h{resolved_chunk_size}_{resolved_steps}"
     )
-    dataset_repo_id = args.dataset_repo_id or f"local/{dataset_name}"
-    run_name = args.run_name or f"{args.policy}_{dataset_name}_h{chunk_size}_{steps}"
-    output_dir = args.output_dir or Path("outputs/train") / run_name
+    resolved_output_dir = (
+        Path(output_dir) if output_dir is not None else Path("outputs/train") / resolved_run_name
+    )
 
-    policy_options = profile.resolve_policy_options(parse_policy_overrides(args.policy_arg))
+    policy_options = profile.resolve_policy_options(parse_policy_overrides(policy_args))
     config = TrainConfig(
-        policy_type=args.policy,
+        policy_type=policy_type,
         policy_options=policy_options,
-        dataset_root=dataset_root,
-        dataset_repo_id=dataset_repo_id,
-        output_dir=_absolute_path(output_dir, base),
-        run_name=run_name,
-        steps=steps,
-        chunk_size=chunk_size,
-        action_steps=action_steps,
+        dataset_root=dataset_path,
+        dataset_repo_id=resolved_repo_id,
+        output_dir=_absolute_path(resolved_output_dir, base),
+        run_name=resolved_run_name,
+        steps=resolved_steps,
+        chunk_size=resolved_chunk_size,
+        action_steps=resolved_action_steps,
         batch_size_per_device=(
-            args.batch_size_per_device
-            if args.batch_size_per_device is not None
+            batch_size_per_device
+            if batch_size_per_device is not None
             else profile.default_batch_size
         ),
         gradient_accumulation_steps=(
-            args.gradient_accumulation_steps
-            if args.gradient_accumulation_steps is not None
+            gradient_accumulation_steps
+            if gradient_accumulation_steps is not None
             else profile.default_gradient_accumulation_steps
         ),
         workers_per_device=(
-            args.workers_per_device
-            if args.workers_per_device is not None
-            else profile.default_workers
+            workers_per_device if workers_per_device is not None else profile.default_workers
         ),
-        save_every=(
-            args.save_every if args.save_every is not None else profile.default_save_every
-        ),
-        seed=args.seed,
-        devices=DeviceSelection.parse(args.devices),
-        precision=args.precision,
-        logger=args.logger,
-        logger_mode=args.logger_mode,
-        project=args.project or profile.default_project,
-        log_checkpoints=args.log_checkpoints,
-        dry_run=args.dry_run,
+        save_every=save_every if save_every is not None else profile.default_save_every,
+        seed=seed,
+        devices=DeviceSelection.parse(devices),
+        precision=precision,
+        logger=logger,
+        logger_mode=logger_mode,
+        project=project or profile.default_project,
+        log_checkpoints=log_checkpoints,
+        dry_run=dry_run,
     )
     config.validate_paths()
     return config
@@ -150,6 +125,7 @@ def parse_policy_overrides(values: Sequence[str]) -> tuple[tuple[str, str], ...]
 def build_launch_command(
     config: TrainConfig,
     *,
+    worker_script: str | Path,
     python_executable: str | Path | None = None,
 ) -> list[str]:
     executable = str(python_executable or sys.executable)
@@ -171,8 +147,7 @@ def build_launch_command(
 
     command.extend(
         [
-            "-m",
-            "lerobot_teleopit.training.worker",
+            str(worker_script),
             f"--teleopit-logger={config.logger}",
             f"--teleopit-logger-mode={config.logger_mode}",
             f"--teleopit-micro-batch-size={config.batch_size_per_device}",
@@ -229,17 +204,18 @@ def build_launch_command(
 def execute(
     config: TrainConfig,
     *,
+    worker_script: str | Path,
     runner: Callable[..., Any] = subprocess.run,
     python_executable: str | Path | None = None,
 ) -> Path | None:
-    command = build_launch_command(config, python_executable=python_executable)
-    _print_summary(config)
+    command = build_launch_command(
+        config,
+        worker_script=worker_script,
+        python_executable=python_executable,
+    )
     if config.dry_run:
-        print("Launch command:")
-        print(shlex.join(command))
         return None
 
-    sys.stdout.flush()
     runner(command, check=True)
     resolved_path = config.output_dir / "teleopit_train_config.json"
     resolved_path.write_text(json.dumps(config.to_dict(), indent=2) + "\n", encoding="utf-8")
@@ -250,28 +226,7 @@ def execute(
         dataset_repo_id=config.dataset_repo_id,
     )
     manifest_path = manifest.write(config.checkpoint_dir)
-    print(f"Training complete; manifest: {manifest_path}")
     return manifest_path
-
-
-def _print_summary(config: TrainConfig) -> None:
-    print(f"Training {config.profile_name} policy")
-    print(f"  dataset: {config.dataset_root} ({config.dataset_repo_id})")
-    print(f"  output: {config.output_dir}")
-    print(f"  devices: {config.devices.display} (world size {config.world_size})")
-    print(
-        "  batch: "
-        f"micro {config.batch_size_per_device} per device x "
-        f"accumulation {config.gradient_accumulation_steps} x world {config.world_size} "
-        f"= {config.global_batch_size} effective"
-    )
-    print(
-        f"  steps: {config.steps}, horizon: {config.chunk_size}, precision: {config.precision}"
-    )
-    logger = config.logger
-    if logger != "none":
-        logger = f"{logger} ({config.logger_mode})"
-    print(f"  logger: {logger}")
 
 
 def _absolute_path(path: Path, base: Path) -> Path:
@@ -281,20 +236,3 @@ def _absolute_path(path: Path, base: Path) -> Path:
 
 def _bool(value: bool) -> str:
     return "true" if value else "false"
-
-
-def main(argv: Sequence[str] | None = None) -> None:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    try:
-        config = config_from_args(args)
-        execute(config)
-    except subprocess.CalledProcessError as exc:
-        print(f"Training failed with exit code {exc.returncode}", file=sys.stderr)
-        raise SystemExit(exc.returncode) from exc
-    except (OSError, RuntimeError, ValueError) as exc:
-        parser.error(str(exc))
-
-
-if __name__ == "__main__":
-    main()

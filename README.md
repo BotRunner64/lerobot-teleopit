@@ -28,16 +28,32 @@ GR00T N1.7 还需要模型专用依赖：
 uv sync --extra dataset --extra train --extra groot --extra dev
 ```
 
-直接使用已安装到项目虚拟环境中的训练入口：
+先激活项目虚拟环境；所有功能入口都直接从 `scripts/` 运行，`src/` 只提供可复用实现：
 
 ```bash
 source .venv/bin/activate
 ```
 
+## 合并 raw 数据
+
+多个 Teleopit v3 raw 数据集可以先合并为一个连续编号的数据集：
+
+```bash
+python scripts/merge_raw_datasets.py \
+  --source data/raw/session_01 data/raw/session_02 \
+  --output data/raw/merged
+```
+
+也可以重复传入 `--source`。输入顺序决定输出 episode 顺序；例如第二个数据集的
+`episode_000000` 会接在第一个数据集的最后一个 episode 后面。合并器要求所有
+`schema.json` 完全一致，只复制 manifest 已提交的 HDF5 和 MP4，不修改源数据或
+episode 内部内容。非空输出目录需要显式传入 `--force`，且复制和重载校验全部成功后
+才会替换原输出。
+
 ## 转换数据
 
 ```bash
-uv run teleopit-convert \
+python scripts/convert_dataset.py \
   --source /home/wubingqian/project/my_project/Teleopit/data/recordings/sim2real_hdf5 \
   --output data/lerobot/teleopit_v3 \
   --repo-id local/teleopit_v3
@@ -54,7 +70,7 @@ data/lerobot/teleopit_v3/teleopit_conversion.json
 可再次执行独立结构检查：
 
 ```bash
-uv run teleopit-validate \
+python scripts/validate_dataset.py \
   --dataset-root data/lerobot/teleopit_v3 \
   --repo-id local/teleopit_v3
 ```
@@ -62,7 +78,7 @@ uv run teleopit-validate \
 ## ReplayPolicy 服务
 
 ```bash
-uv run teleopit-policy-server \
+python scripts/run_policy_server.py \
   --dataset-root data/lerobot/teleopit_v3 \
   --repo-id local/teleopit_v3 \
   --episode 0 \
@@ -78,12 +94,12 @@ ACT 和 GR00T N1.7 使用同一个训练入口；policy profile 提供各模型�
 数据集、设备、日志、checkpoint 和 manifest 流程只维护一份：
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0
 
-train-policy \
+python scripts/train_policy.py \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3
@@ -99,7 +115,7 @@ train-policy \
 全部 episode。训练入口只接受命名参数，必须显式指定数据集：
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0
@@ -110,7 +126,7 @@ train-policy \
 权重。四卡 DDP 和 SwanLab logging 示例：
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
@@ -135,7 +151,7 @@ policy profile。
 自动识别：
 
 ```bash
-uv run teleopit-policy-manifest \
+python scripts/create_policy_manifest.py \
   --checkpoint outputs/train/act_pick_and_place_cup_h50_150000/checkpoints/last/pretrained_model \
   --checkpoint-id act-pick-and-place-h50-step-150000 \
   --dataset-repo-id local/pick_and_place_cup
@@ -144,7 +160,7 @@ uv run teleopit-policy-manifest \
 启动 ACT 服务：
 
 ```bash
-uv run teleopit-policy-server \
+python scripts/run_policy_server.py \
   --backend lerobot \
   --checkpoint outputs/train/act_pick_and_place_cup_h50_150000/checkpoints/last/pretrained_model \
   --device cuda \
@@ -195,7 +211,7 @@ ACT 输出头是无界线性的，因此适配器会记录并将 12 个 LinkerHa
 由 N1.7 的 132D 上限自动 padding。统一训练入口会在微调成功后自动生成 manifest：
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
@@ -209,7 +225,7 @@ train-policy \
 不需要再手动执行 manifest 命令。上面这次冒烟可直接启动：
 
 ```bash
-uv run teleopit-policy-server \
+python scripts/run_policy_server.py \
   --backend lerobot \
   --checkpoint outputs/train/groot_teleopit_v3_h40_10/checkpoints/last/pretrained_model \
   --device cuda \
@@ -217,7 +233,8 @@ uv run teleopit-policy-server \
   --bind tcp://127.0.0.1:5555
 ```
 
-对已有的外部 checkpoint，仍可单独执行 `teleopit-policy-manifest`。
+对已有的外部 checkpoint，仍可单独执行
+`python scripts/create_policy_manifest.py`。
 
 GR00T adapter 会把请求中的 `task` 交给官方 N1.7 preprocessor，并严格拒绝超出
 canonical hand `[0,1]` 域的输出。依赖、微调约束和 artifact 要求见
@@ -241,7 +258,7 @@ Policy adapter 的职责、扩展规则和刻意保持简单的边界见
 [`docs/policy-adapters.md`](docs/policy-adapters.md)。
 
 ```bash
-uv run ruff check src tests
+uv run ruff check scripts src tests
 uv run pytest -q
 ```
 

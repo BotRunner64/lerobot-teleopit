@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import shutil
@@ -518,35 +517,3 @@ def _repository_dirty() -> bool | str:
         text=True,
     )
     return bool(result.stdout.strip()) if result.returncode == 0 else "unknown"
-
-
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--repo-id", required=True)
-    parser.add_argument("--force", action="store_true")
-    parser.add_argument("--log-level", default="INFO")
-    return parser
-
-
-def main() -> None:
-    args = _build_parser().parse_args()
-    logging.basicConfig(
-        level=getattr(logging, args.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    report = convert_dataset(
-        source_root=args.source,
-        output_root=args.output,
-        repo_id=args.repo_id,
-        force=args.force,
-    )
-    print(
-        f"Converted {report['episodes']} episodes / {report['frames']} frames "
-        f"to {report['output_root']}"
-    )
-
-
-if __name__ == "__main__":
-    main()

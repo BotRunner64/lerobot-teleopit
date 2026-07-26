@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from lerobot_teleopit.training.worker import (
-    _read_int_option,
     configure_logger,
     is_main_process,
+    read_int_option,
 )
 
 
@@ -45,7 +45,7 @@ def test_wandb_logger_does_not_import_swanlab(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_worker_reads_required_lerobot_batch_size() -> None:
-    assert _read_int_option(["--batch_size=8"], "--batch_size") == 8
-    assert _read_int_option(["--batch_size", "8"], "--batch_size") == 8
+    assert read_int_option(["--batch_size=8"], "--batch_size") == 8
+    assert read_int_option(["--batch_size", "8"], "--batch_size") == 8
     with pytest.raises(ValueError, match="Missing required"):
-        _read_int_option([], "--batch_size")
+        read_int_option([], "--batch_size")

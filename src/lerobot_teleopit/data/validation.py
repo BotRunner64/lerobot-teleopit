@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
@@ -52,16 +51,3 @@ def validate_dataset(*, root: str | Path, repo_id: str) -> dict[str, int | str]:
         "frames": expected_frames,
         "fps": expected_fps,
     }
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset-root", type=Path, required=True)
-    parser.add_argument("--repo-id", required=True)
-    args = parser.parse_args()
-    result = validate_dataset(root=args.dataset_root, repo_id=args.repo_id)
-    print(json.dumps(result, ensure_ascii=False))
-
-
-if __name__ == "__main__":
-    main()

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
@@ -72,7 +71,8 @@ class PolicyManifest:
         path = root / MANIFEST_FILENAME
         if not path.is_file():
             raise ValueError(
-                f"Missing {MANIFEST_FILENAME} in {root}; run `teleopit-policy-manifest` first"
+                f"Missing {MANIFEST_FILENAME} in {root}; run "
+                "`python scripts/create_policy_manifest.py` first"
             )
         document = _read_json_object(path)
         document_fields = set(document)
@@ -256,25 +256,3 @@ def _installed_lerobot_version() -> str:
         raise RuntimeError(
             "LeRobot is required; install with `uv sync --extra dataset --extra train`"
         ) from exc
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Attach a checked manifest to a LeRobot checkpoint"
-    )
-    parser.add_argument("--checkpoint", type=Path, required=True)
-    parser.add_argument("--checkpoint-id", required=True)
-    parser.add_argument("--dataset-repo-id", required=True)
-    parser.add_argument("--force", action="store_true")
-    args = parser.parse_args()
-    manifest = PolicyManifest.create(
-        args.checkpoint,
-        checkpoint_id=args.checkpoint_id,
-        dataset_repo_id=args.dataset_repo_id,
-    )
-    path = manifest.write(args.checkpoint, force=args.force)
-    print(path)
-
-
-if __name__ == "__main__":
-    main()

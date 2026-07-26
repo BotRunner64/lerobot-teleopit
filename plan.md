@@ -130,10 +130,12 @@ lerobot-teleopit/
 │   └── evaluation/
 │       └── open_loop.py
 ├── scripts/
-│   ├── convert_to_lerobot.py
+│   ├── merge_raw_datasets.py
+│   ├── convert_dataset.py
 │   ├── validate_dataset.py
-│   ├── train_act.py
-│   ├── evaluate_policy.py
+│   ├── create_policy_manifest.py
+│   ├── train_policy.py
+│   ├── train_policy_worker.py
 │   └── run_policy_server.py
 ├── configs/
 │   ├── dataset/
@@ -290,7 +292,7 @@ episode pass.
 The command should follow this shape:
 
 ```bash
-uv run teleopit-convert \
+python scripts/convert_dataset.py \
   --source /home/wubingqian/project/my_project/Teleopit/data/recordings/sim2real_hdf5 \
   --output data/lerobot/teleopit_v3 \
   --repo-id local/teleopit_v3

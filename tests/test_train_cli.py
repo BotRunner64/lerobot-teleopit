@@ -7,9 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from lerobot_teleopit.training import cli
+from lerobot_teleopit.training import launcher
 from lerobot_teleopit.training.config import DeviceSelection, TrainConfig
 from lerobot_teleopit.training.profiles import get_training_profile
+from scripts import train_policy as train_script
+
+WORKER_SCRIPT = "worker-test.py"
 
 
 def _dataset(root: Path) -> Path:
@@ -56,7 +59,7 @@ def _config(
 
 def test_act_named_arguments_resolve_profile_defaults(tmp_path: Path) -> None:
     dataset = _dataset(tmp_path)
-    args = cli.build_parser().parse_args(
+    args = train_script.build_parser().parse_args(
         [
             "--policy",
             "act",
@@ -69,7 +72,7 @@ def test_act_named_arguments_resolve_profile_defaults(tmp_path: Path) -> None:
         ]
     )
 
-    config = cli.config_from_args(args, cwd=tmp_path)
+    config = train_script.config_from_args(args, cwd=tmp_path)
 
     assert config.dataset_repo_id == "local/teleopit_v3"
     assert config.run_name == "act_teleopit_v3_h50_20"
@@ -82,7 +85,7 @@ def test_act_named_arguments_resolve_profile_defaults(tmp_path: Path) -> None:
 
 def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
     dataset = _dataset(tmp_path)
-    args = cli.build_parser().parse_args(
+    args = train_script.build_parser().parse_args(
         [
             "--policy",
             "groot",
@@ -95,8 +98,12 @@ def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
         ]
     )
 
-    config = cli.config_from_args(args, cwd=tmp_path)
-    command = cli.build_launch_command(config, python_executable="python-test")
+    config = train_script.config_from_args(args, cwd=tmp_path)
+    command = launcher.build_launch_command(
+        config,
+        worker_script=WORKER_SCRIPT,
+        python_executable="python-test",
+    )
 
     assert config.run_name == "groot_teleopit_v3_h40_10"
     assert config.batch_size_per_device == 1
@@ -134,12 +141,16 @@ def test_groot_production_defaults_scale_with_runtime_world_size(
     global_batch_size: int,
 ) -> None:
     dataset = _dataset(tmp_path)
-    args = cli.build_parser().parse_args(
+    args = train_script.build_parser().parse_args(
         ["--policy", "groot", "--dataset-root", str(dataset), "--devices", devices]
     )
 
-    config = cli.config_from_args(args, cwd=tmp_path)
-    command = cli.build_launch_command(config, python_executable="python-test")
+    config = train_script.config_from_args(args, cwd=tmp_path)
+    command = launcher.build_launch_command(
+        config,
+        worker_script=WORKER_SCRIPT,
+        python_executable="python-test",
+    )
 
     assert config.steps == 20_000
     assert config.world_size == world_size
@@ -158,7 +169,7 @@ def test_groot_production_defaults_scale_with_runtime_world_size(
 
 def test_policy_arg_overrides_profile_without_duplicating_cli_options(tmp_path: Path) -> None:
     dataset = _dataset(tmp_path)
-    args = cli.build_parser().parse_args(
+    args = train_script.build_parser().parse_args(
         [
             "--policy",
             "groot",
@@ -173,8 +184,12 @@ def test_policy_arg_overrides_profile_without_duplicating_cli_options(tmp_path: 
         ]
     )
 
-    config = cli.config_from_args(args, cwd=tmp_path)
-    command = cli.build_launch_command(config, python_executable="python-test")
+    config = train_script.config_from_args(args, cwd=tmp_path)
+    command = launcher.build_launch_command(
+        config,
+        worker_script=WORKER_SCRIPT,
+        python_executable="python-test",
+    )
 
     assert "--policy.base_model_path=/models/groot-n17" in command
     assert "--policy.tune_top_llm_layers=2" in command
@@ -183,16 +198,16 @@ def test_policy_arg_overrides_profile_without_duplicating_cli_options(tmp_path: 
 
 def test_reserved_or_duplicate_policy_args_are_rejected() -> None:
     with pytest.raises(ValueError, match="managed"):
-        cli.parse_policy_overrides(["chunk_size=10"])
+        launcher.parse_policy_overrides(["chunk_size=10"])
     with pytest.raises(ValueError, match="managed"):
-        cli.parse_policy_overrides(["max_steps=20"])
+        launcher.parse_policy_overrides(["max_steps=20"])
     with pytest.raises(ValueError, match="Duplicate"):
-        cli.parse_policy_overrides(["tune_llm=true", "tune_llm=false"])
+        launcher.parse_policy_overrides(["tune_llm=true", "tune_llm=false"])
 
 
 def test_act_backbone_can_be_overridden_with_policy_arg(tmp_path: Path) -> None:
     dataset = _dataset(tmp_path)
-    args = cli.build_parser().parse_args(
+    args = train_script.build_parser().parse_args(
         [
             "--policy",
             "act",
@@ -205,7 +220,7 @@ def test_act_backbone_can_be_overridden_with_policy_arg(tmp_path: Path) -> None:
         ]
     )
 
-    config = cli.config_from_args(args, cwd=tmp_path)
+    config = train_script.config_from_args(args, cwd=tmp_path)
 
     assert dict(config.policy_options)["vision_backbone"] == "resnet34"
 
@@ -223,9 +238,15 @@ def test_multi_gpu_command_uses_one_process_per_explicit_device(tmp_path: Path) 
         logger_mode="online",
     )
 
-    command = cli.build_launch_command(config, python_executable="python-test")
+    command = launcher.build_launch_command(
+        config,
+        worker_script=WORKER_SCRIPT,
+        python_executable="python-test",
+    )
 
     assert command[:3] == ["python-test", "-m", "accelerate.commands.launch"]
+    assert WORKER_SCRIPT in command
+    assert "lerobot_teleopit.training.worker" not in command
     assert "--num_processes=2" in command
     assert "--multi_gpu" in command
     assert "--gpu_ids=1,3" in command
@@ -241,7 +262,11 @@ def test_swanlab_compatibility_disables_lerobot_tags(
 ) -> None:
     config = _config(tmp_path, logger=logger)
 
-    command = cli.build_launch_command(config, python_executable="python-test")
+    command = launcher.build_launch_command(
+        config,
+        worker_script=WORKER_SCRIPT,
+        python_executable="python-test",
+    )
 
     assert "--wandb.add_tags=false" in command
 
@@ -249,7 +274,11 @@ def test_swanlab_compatibility_disables_lerobot_tags(
 def test_native_wandb_keeps_lerobot_tags(tmp_path: Path) -> None:
     config = _config(tmp_path, logger="wandb")
 
-    command = cli.build_launch_command(config, python_executable="python-test")
+    command = launcher.build_launch_command(
+        config,
+        worker_script=WORKER_SCRIPT,
+        python_executable="python-test",
+    )
 
     assert "--wandb.add_tags=false" not in command
 
@@ -271,7 +300,7 @@ def test_gradient_accumulation_must_be_positive(tmp_path: Path) -> None:
 def test_device_selection_is_required_for_each_launch(tmp_path: Path) -> None:
     dataset = _dataset(tmp_path)
     with pytest.raises(SystemExit):
-        cli.build_parser().parse_args(
+        train_script.build_parser().parse_args(
             ["--policy", "groot", "--dataset-root", str(dataset)]
         )
 
@@ -295,7 +324,7 @@ def test_dry_run_does_not_create_output(tmp_path: Path, capsys: pytest.CaptureFi
     output = tmp_path / "output"
     config = _config(tmp_path, output_dir=output, dry_run=True)
 
-    result = cli.execute(config, python_executable="python-test")
+    result = train_script.run(config, python_executable="python-test")
 
     assert result is None
     assert not output.exists()
@@ -312,7 +341,7 @@ def test_failed_training_does_not_write_postprocessing_files(tmp_path: Path) -> 
         raise subprocess.CalledProcessError(7, command)
 
     with pytest.raises(subprocess.CalledProcessError):
-        cli.execute(config, runner=fail)
+        launcher.execute(config, worker_script=WORKER_SCRIPT, runner=fail)
 
     assert not (config.output_dir / "teleopit_train_config.json").exists()
     assert not (config.checkpoint_dir / "policy_manifest.json").exists()
@@ -338,9 +367,13 @@ def test_success_writes_resolved_config_and_one_manifest(
         calls.append((checkpoint, checkpoint_id, dataset_repo_id))
         return FakeManifest()
 
-    monkeypatch.setattr(cli.PolicyManifest, "create", create)
+    monkeypatch.setattr(launcher.PolicyManifest, "create", create)
 
-    manifest_path = cli.execute(config, runner=run)
+    manifest_path = launcher.execute(
+        config,
+        worker_script=WORKER_SCRIPT,
+        runner=run,
+    )
 
     assert manifest_path == config.checkpoint_dir / "policy_manifest.json"
     assert calls == [

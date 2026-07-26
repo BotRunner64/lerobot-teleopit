@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 import time
 from dataclasses import dataclass
@@ -323,97 +322,87 @@ class PolicyServer:
             self.service.close()
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Serve ReplayPolicy or a supported LeRobot checkpoint"
-    )
-    parser.add_argument("--backend", choices=("replay", "lerobot"), default="replay")
-    parser.add_argument("--dataset-root", type=Path)
-    parser.add_argument("--repo-id")
-    parser.add_argument("--episode", type=int, default=0)
-    parser.add_argument("--start-frame", type=int, default=0)
-    parser.add_argument("--chunk-size", type=int, default=15)
-    parser.add_argument("--checkpoint", type=Path)
-    parser.add_argument("--device", default="cuda")
-    parser.add_argument(
-        "--execution-horizon",
-        type=int,
-        help=(
-            "required for the lerobot backend; execute this many leading actions "
-            "from each model prediction"
-        ),
-    )
-    parser.add_argument(
-        "--record-dir",
-        type=Path,
-        help="record exact policy requests and final action chunks under this directory",
-    )
-    parser.add_argument("--bind", default="tcp://127.0.0.1:5555")
-    parser.add_argument("--log-level", default="INFO")
-    return parser
-
-
-def _validate_backend_args(
-    parser: argparse.ArgumentParser,
-    args: argparse.Namespace,
+def validate_server_options(
+    *,
+    backend: str,
+    dataset_root: str | Path | None,
+    repo_id: str | None,
+    checkpoint: str | Path | None,
+    execution_horizon: int | None,
 ) -> None:
-    if args.backend == "replay":
-        if args.execution_horizon is not None:
-            parser.error("--execution-horizon is only valid with --backend lerobot")
-        if args.dataset_root is None or args.repo_id is None:
-            parser.error("replay backend requires --dataset-root and --repo-id")
+    if backend == "replay":
+        if execution_horizon is not None:
+            raise ValueError("--execution-horizon is only valid with --backend lerobot")
+        if dataset_root is None or repo_id is None:
+            raise ValueError("replay backend requires --dataset-root and --repo-id")
         return
-    if args.checkpoint is None:
-        parser.error("lerobot backend requires --checkpoint")
-    if args.execution_horizon is None:
-        parser.error("lerobot backend requires --execution-horizon")
+    if backend != "lerobot":
+        raise ValueError(f"Unsupported policy backend: {backend}")
+    if checkpoint is None:
+        raise ValueError("lerobot backend requires --checkpoint")
+    if execution_horizon is None:
+        raise ValueError("lerobot backend requires --execution-horizon")
 
 
-def main() -> None:
-    parser = _build_parser()
-    args = parser.parse_args()
-    _validate_backend_args(parser, args)
-    logging.basicConfig(
-        level=getattr(logging, args.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+def serve_policy(
+    *,
+    backend: str,
+    bind: str,
+    dataset_root: str | Path | None = None,
+    repo_id: str | None = None,
+    episode: int = 0,
+    start_frame: int = 0,
+    chunk_size: int = 15,
+    checkpoint: str | Path | None = None,
+    device: str = "cuda",
+    execution_horizon: int | None = None,
+    record_dir: str | Path | None = None,
+) -> None:
+    validate_server_options(
+        backend=backend,
+        dataset_root=dataset_root,
+        repo_id=repo_id,
+        checkpoint=checkpoint,
+        execution_horizon=execution_horizon,
     )
-    if args.backend == "replay":
+    if backend == "replay":
         policy: Policy = ReplayPolicy.from_lerobot(
-            repo_id=args.repo_id,
-            root=args.dataset_root,
-            episode_index=args.episode,
-            start_frame=args.start_frame,
-            chunk_size=args.chunk_size,
+            repo_id=repo_id,
+            root=dataset_root,
+            episode_index=episode,
+            start_frame=start_frame,
+            chunk_size=chunk_size,
         )
     else:
         from lerobot_teleopit.policy.lerobot_policy import LeRobotPolicy
 
         policy = LeRobotPolicy(
-            args.checkpoint,
-            device=args.device,
-            execution_horizon=args.execution_horizon,
+            checkpoint,
+            device=device,
+            execution_horizon=execution_horizon,
         )
-    policy_description = policy.describe()
+
     recorder = None
-    if args.record_dir is not None:
+    if record_dir is not None:
+        policy_description = policy.describe()
+        dataset_path = None if dataset_root is None else Path(dataset_root).expanduser().resolve()
+        checkpoint_path = (
+            None if checkpoint is None else Path(checkpoint).expanduser().resolve()
+        )
         recorder = PolicyRecorder(
-            args.record_dir,
+            record_dir,
             policy_description,
             runtime_config={
-                "backend": args.backend,
-                "dataset_root": (
-                    None if args.dataset_root is None else str(args.dataset_root.resolve())
-                ),
-                "repo_id": args.repo_id,
-                "episode": args.episode,
-                "start_frame": args.start_frame,
-                "chunk_size": args.chunk_size,
-                "checkpoint": (
-                    None if args.checkpoint is None else str(args.checkpoint.resolve())
-                ),
-                "device": args.device,
-                "execution_horizon": args.execution_horizon,
-                "bind": args.bind,
+                "backend": backend,
+                "dataset_root": None if dataset_path is None else str(dataset_path),
+                "repo_id": repo_id,
+                "episode": episode,
+                "start_frame": start_frame,
+                "chunk_size": chunk_size,
+                "checkpoint": None if checkpoint_path is None else str(checkpoint_path),
+                "device": device,
+                "execution_horizon": execution_horizon,
+                "bind": bind,
             },
         )
     try:
@@ -423,10 +412,8 @@ def main() -> None:
             recorder.close()
         raise
     try:
-        PolicyServer(service, bind=args.bind).run()
-    finally:
+        server = PolicyServer(service, bind=bind)
+    except Exception:
         service.close()
-
-
-if __name__ == "__main__":
-    main()
+        raise
+    server.run()

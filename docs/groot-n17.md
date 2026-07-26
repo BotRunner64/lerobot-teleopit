@@ -32,15 +32,15 @@ response:    float32[T, 50], 1 <= T <= 50, 30 Hz
 
 `embodiment_tag=new_embodiment` lets the official GR00T processor use statistics computed from the
 Teleopit dataset. The saved LeRobot checkpoint must include `config.json`, model weights, and both
-serialized processor pipelines. `teleopit-policy-manifest` verifies those files and the N1.7-specific
-processor steps without loading the model.
+serialized processor pipelines. `python scripts/create_policy_manifest.py` verifies those files and
+the N1.7-specific processor steps without loading the model.
 
 ## Fine-tuning entry point
 
 GR00T uses the same public launcher as ACT. A minimal single-GPU integration run is:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
@@ -61,7 +61,7 @@ clip `1.0`, and cosine decay with 5% warmup (1,000 warmup updates in the 20,000-
 Inspect the exact LeRobot command without downloading weights:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
@@ -72,7 +72,7 @@ For eight GPUs, select all eight explicitly. Add `--gradient-accumulation-steps 
 is to hold effective global batch at 32 instead of scaling it to 64:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3,4,5,6,7 \
@@ -82,7 +82,7 @@ train-policy \
 Advanced model fields do not expand the stable common CLI. Override them explicitly when needed:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy groot \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
@@ -103,7 +103,7 @@ The unified training entry creates the manifest automatically. Attach one manual
 external checkpoint:
 
 ```bash
-uv run teleopit-policy-manifest \
+python scripts/create_policy_manifest.py \
   --checkpoint /path/to/pretrained_model \
   --checkpoint-id groot-n17-teleopit \
   --dataset-repo-id local/teleopit_v3
@@ -112,7 +112,7 @@ uv run teleopit-policy-manifest \
 Start the shared LeRobot backend:
 
 ```bash
-uv run teleopit-policy-server \
+python scripts/run_policy_server.py \
   --backend lerobot \
   --checkpoint /path/to/pretrained_model \
   --device cuda \

@@ -1,8 +1,8 @@
 # ACT training
 
-Teleopit training has one public interface: `train-policy --policy <type>`. Training parameters
-are named command-line options; positional arguments and training environment variables are not
-supported.
+Teleopit training has one public interface:
+`python scripts/train_policy.py --policy <type>`. Training parameters are named command-line
+options; positional arguments and training environment variables are not supported.
 
 ## Setup
 
@@ -21,7 +21,7 @@ so installing the extra does not create or upload an experiment log.
 Single GPU, using CUDA device 0:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \
@@ -32,7 +32,7 @@ train-policy \
 Four-GPU DDP training with SwanLab:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1,2,3 \
@@ -45,7 +45,7 @@ train-policy \
 Inspect the fully resolved configuration and Accelerate command without creating an output:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0,1 \
@@ -55,7 +55,7 @@ train-policy \
 CPU is intended for launcher smoke tests, not production ACT training:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices cpu \
@@ -92,11 +92,11 @@ ACT policy:
 - The `pretrained_backbone_weights` profile field defaults to
   `ResNet18_Weights.IMAGENET1K_V1`.
 
-Run `train-policy --help` for the complete interface. ACT backbone overrides use the same
-model-specific escape hatch as other policies, for example:
+Run `python scripts/train_policy.py --help` for the complete interface. ACT backbone overrides use
+the same model-specific escape hatch as other policies, for example:
 
 ```bash
-train-policy \
+python scripts/train_policy.py \
   --policy act \
   --dataset-root data/lerobot/teleopit_v3 \
   --devices 0 \

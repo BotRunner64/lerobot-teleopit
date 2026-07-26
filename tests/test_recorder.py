@@ -6,7 +6,7 @@ import numpy as np
 
 from lerobot_teleopit.policy.replay_policy import ReplayPolicy
 from lerobot_teleopit.server.messages import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES
-from lerobot_teleopit.server.policy_server import PolicyService, _build_parser
+from lerobot_teleopit.server.policy_server import PolicyService
 from lerobot_teleopit.server.recorder import RECORDING_FORMAT, RECORDING_VERSION, PolicyRecorder
 from lerobot_teleopit.server.serializer import (
     decode_float32_array,
@@ -14,6 +14,7 @@ from lerobot_teleopit.server.serializer import (
     pack_message,
     unpack_message,
 )
+from scripts.run_policy_server import build_parser
 
 
 def _request(endpoint: str, data: dict[str, object]) -> bytes:
@@ -136,7 +137,7 @@ def test_recorder_saves_exact_inputs_final_response_and_errors(tmp_path) -> None
 
 
 def test_record_dir_cli_is_optional() -> None:
-    without_recording = _build_parser().parse_args([])
+    without_recording = build_parser().parse_args([])
     assert without_recording.record_dir is None
-    with_recording = _build_parser().parse_args(["--record-dir", "outputs/diagnostics"])
+    with_recording = build_parser().parse_args(["--record-dir", "outputs/diagnostics"])
     assert str(with_recording.record_dir) == "outputs/diagnostics"
