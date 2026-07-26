@@ -235,11 +235,6 @@ class PolicyService:
                 "Policy action horizon must be in "
                 f"[1, {self.description.max_action_horizon}], got {len(actions)}",
             )
-        if len(actions) > MAX_ACTION_HORIZON:
-            raise ProtocolError(
-                "invalid_policy_output",
-                f"Policy returned {len(actions)} actions, exceeding the protocol limit",
-            )
         if self._last_action_quaternion is not None:
             if float(np.dot(self._last_action_quaternion, actions[0, 3:7])) < 0.0:
                 actions[:, 3:7] *= -1.0

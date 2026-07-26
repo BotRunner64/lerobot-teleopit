@@ -120,29 +120,19 @@ def test_manifest_creation_and_strict_reload(tmp_path: Path) -> None:
     }
 
 
-def test_legacy_manifest_envelope_and_schema_names_still_load(tmp_path: Path) -> None:
+def test_manifest_rejects_extra_fields(tmp_path: Path) -> None:
     checkpoint = tmp_path / "checkpoint"
     _write_checkpoint(checkpoint)
     document = PolicyManifest.create(
         checkpoint,
-        checkpoint_id="act-legacy",
+        checkpoint_id="act-test",
         dataset_repo_id="local/teleopit_v3",
     ).to_dict()
-    document.update(
-        {
-            "manifest_version": 1,
-            "protocol_version": 1,
-            "protocol_sha256": "1eda3b9a6146081e3ee5a3d2003f906100c0b0e808fe5da7ac52a57ef610b692",
-            "observation_schema": "teleopit-g1-state-v1",
-            "action_schema": "teleopit-g1-reference-v1",
-        }
-    )
+    document["unexpected"] = True
     (checkpoint / "policy_manifest.json").write_text(json.dumps(document), encoding="utf-8")
 
-    loaded = PolicyManifest.load(checkpoint)
-
-    assert loaded.observation_schema == "teleopit-g1-state"
-    assert loaded.action_schema == "teleopit-g1-reference"
+    with pytest.raises(ValueError, match="fields mismatch"):
+        PolicyManifest.load(checkpoint)
 
 
 def test_manifest_signature_mismatch_fails_before_model_load(tmp_path: Path) -> None:

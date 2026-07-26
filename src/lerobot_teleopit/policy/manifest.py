@@ -8,7 +8,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-from lerobot_teleopit.policy.adapter import get_adapter_class, processor_step_names
+from lerobot_teleopit.policy.adapter import get_adapter_class
 from lerobot_teleopit.policy.base import (
     ACTION_DIM,
     ACTION_SCHEMA,
@@ -39,16 +39,6 @@ MANIFEST_FIELDS = {
     "checkpoint_id",
     "lerobot_version",
 }
-LEGACY_MANIFEST_FIELDS = MANIFEST_FIELDS | {
-    "manifest_version",
-    "protocol_version",
-    "protocol_sha256",
-}
-LEGACY_SCHEMA_ALIASES = {
-    "teleopit-g1-state-v1": OBSERVATION_SCHEMA,
-    "teleopit-g1-reference-v1": ACTION_SCHEMA,
-}
-LEGACY_PROTOCOL_SHA256 = "1eda3b9a6146081e3ee5a3d2003f906100c0b0e808fe5da7ac52a57ef610b692"
 
 
 @dataclass(frozen=True)
@@ -71,25 +61,21 @@ class PolicyManifest:
         path = root / MANIFEST_FILENAME
         if not path.is_file():
             raise ValueError(
-                f"Missing {MANIFEST_FILENAME} in {root}; run "
-                "`python scripts/create_policy_manifest.py` first"
+                f"Missing {MANIFEST_FILENAME} in {root}; use a checkpoint produced by "
+                "`python scripts/train_policy.py`"
             )
         document = _read_json_object(path)
         document_fields = set(document)
-        if document_fields not in (MANIFEST_FIELDS, LEGACY_MANIFEST_FIELDS):
-            missing = sorted(MANIFEST_FIELDS - set(document))
-            extra = sorted(set(document) - MANIFEST_FIELDS)
+        if document_fields != MANIFEST_FIELDS:
+            missing = sorted(MANIFEST_FIELDS - document_fields)
+            extra = sorted(document_fields - MANIFEST_FIELDS)
             raise ValueError(f"Policy manifest fields mismatch: missing={missing}, extra={extra}")
         if document["format"] != "lerobot-teleopit-policy-manifest":
             raise ValueError("Unsupported policy manifest format")
-        if document_fields == LEGACY_MANIFEST_FIELDS:
-            _validate_legacy_envelope(document)
         manifest = cls(
-            observation_schema=_canonical_schema(
-                document["observation_schema"], "observation_schema"
-            ),
+            observation_schema=_string(document["observation_schema"], "observation_schema"),
             observation_dim=_integer(document["observation_dim"], "observation_dim"),
-            action_schema=_canonical_schema(document["action_schema"], "action_schema"),
+            action_schema=_string(document["action_schema"], "action_schema"),
             action_dim=_integer(document["action_dim"], "action_dim"),
             dataset_repo_id=_string(document["dataset_repo_id"], "dataset_repo_id"),
             dataset_fps=_integer(document["dataset_fps"], "dataset_fps"),
@@ -199,8 +185,6 @@ def _validate_checkpoint_files(root: Path) -> dict[str, Any]:
         raise ValueError(f"Checkpoint input_features do not match {OBSERVATION_SCHEMA}")
     if config.get("output_features") != {"action": {"type": "ACTION", "shape": [50]}}:
         raise ValueError(f"Checkpoint output_features do not match {ACTION_SCHEMA}")
-    processor_step_names(root, "policy_preprocessor.json")
-    processor_step_names(root, "policy_postprocessor.json")
     adapter_class.validate_checkpoint(root, config)
     return config
 
@@ -213,21 +197,6 @@ def _read_json_object(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"JSON file must contain an object: {path}")
     return value
-
-
-def _validate_legacy_envelope(document: dict[str, Any]) -> None:
-    if _integer(document["manifest_version"], "manifest_version") != 1:
-        raise ValueError("Only legacy policy manifest version 1 is supported")
-    if _integer(document["protocol_version"], "protocol_version") != 1:
-        raise ValueError("Only legacy protocol version 1 is supported")
-    protocol_sha256 = _string(document["protocol_sha256"], "protocol_sha256")
-    if protocol_sha256 != LEGACY_PROTOCOL_SHA256:
-        raise ValueError("Legacy policy manifest protocol hash does not match Teleopit protocol v1")
-
-
-def _canonical_schema(value: object, name: str) -> str:
-    schema = _string(value, name)
-    return LEGACY_SCHEMA_ALIASES.get(schema, schema)
 
 
 def _checkpoint_root(checkpoint: str | Path) -> Path:

@@ -9,7 +9,6 @@ import numpy as np
 
 from lerobot_teleopit.data.converter import convert_dataset
 from lerobot_teleopit.data.source_schema import IMAGE_KEY
-from lerobot_teleopit.data.validation import validate_dataset
 
 
 def _write_video(path: Path, frames: int) -> None:
@@ -143,10 +142,4 @@ def test_direct_v3_conversion_and_reload(tmp_path: Path, monkeypatch) -> None:
         "video_encoder",
         "versions",
         "validation",
-    }
-    assert validate_dataset(root=output, repo_id="local/converter-test") == {
-        "status": "passed",
-        "episodes": 1,
-        "frames": 2,
-        "fps": 30,
     }

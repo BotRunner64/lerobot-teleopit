@@ -35,9 +35,6 @@ ROUND_TRIP_QUATERNION_RAD_ATOL = 1e-5
 @dataclass(frozen=True)
 class PreparedEpisode:
     source: SourceEpisode
-    source_body: np.ndarray
-    source_hand: np.ndarray
-    source_neck: np.ndarray
     localized_state: np.ndarray
     canonical_action: np.ndarray
     anchor: EpisodeAnchor
@@ -235,9 +232,6 @@ def _prepare_episode(
     )
     return PreparedEpisode(
         source=episode,
-        source_body=arrays["action"],
-        source_hand=arrays["action.hand"],
-        source_neck=arrays["action.neck"],
         localized_state=local_state,
         canonical_action=canonical,
         anchor=anchor,

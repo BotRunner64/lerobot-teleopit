@@ -23,8 +23,6 @@ from lerobot_teleopit.training.launcher import (
 )
 from lerobot_teleopit.training.profiles import supported_training_policies
 
-WORKER_SCRIPT = Path(__file__).with_name("train_policy_worker.py").resolve()
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -119,7 +117,6 @@ def run(
     if config.dry_run:
         command = build_launch_command(
             config,
-            worker_script=WORKER_SCRIPT,
             python_executable=python_executable,
         )
         print("Launch command:")
@@ -129,7 +126,6 @@ def run(
     sys.stdout.flush()
     manifest_path = execute(
         config,
-        worker_script=WORKER_SCRIPT,
         python_executable=python_executable,
     )
     print(f"Training complete; manifest: {manifest_path}")

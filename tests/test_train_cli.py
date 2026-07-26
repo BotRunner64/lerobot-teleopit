@@ -12,8 +12,6 @@ from lerobot_teleopit.training.config import DeviceSelection, TrainConfig
 from lerobot_teleopit.training.profiles import get_training_profile
 from scripts import train_policy as train_script
 
-WORKER_SCRIPT = "worker-test.py"
-
 
 def _dataset(root: Path) -> Path:
     dataset = root / "teleopit_v3"
@@ -101,7 +99,6 @@ def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
     config = train_script.config_from_args(args, cwd=tmp_path)
     command = launcher.build_launch_command(
         config,
-        worker_script=WORKER_SCRIPT,
         python_executable="python-test",
     )
 
@@ -148,7 +145,6 @@ def test_groot_production_defaults_scale_with_runtime_world_size(
     config = train_script.config_from_args(args, cwd=tmp_path)
     command = launcher.build_launch_command(
         config,
-        worker_script=WORKER_SCRIPT,
         python_executable="python-test",
     )
 
@@ -187,7 +183,6 @@ def test_policy_arg_overrides_profile_without_duplicating_cli_options(tmp_path: 
     config = train_script.config_from_args(args, cwd=tmp_path)
     command = launcher.build_launch_command(
         config,
-        worker_script=WORKER_SCRIPT,
         python_executable="python-test",
     )
 
@@ -240,13 +235,12 @@ def test_multi_gpu_command_uses_one_process_per_explicit_device(tmp_path: Path) 
 
     command = launcher.build_launch_command(
         config,
-        worker_script=WORKER_SCRIPT,
         python_executable="python-test",
     )
 
     assert command[:3] == ["python-test", "-m", "accelerate.commands.launch"]
-    assert WORKER_SCRIPT in command
-    assert "lerobot_teleopit.training.worker" not in command
+    module_index = command.index("--module")
+    assert command[module_index + 1] == "lerobot_teleopit.training.worker"
     assert "--num_processes=2" in command
     assert "--multi_gpu" in command
     assert "--gpu_ids=1,3" in command
@@ -264,7 +258,6 @@ def test_swanlab_compatibility_disables_lerobot_tags(
 
     command = launcher.build_launch_command(
         config,
-        worker_script=WORKER_SCRIPT,
         python_executable="python-test",
     )
 
@@ -276,7 +269,6 @@ def test_native_wandb_keeps_lerobot_tags(tmp_path: Path) -> None:
 
     command = launcher.build_launch_command(
         config,
-        worker_script=WORKER_SCRIPT,
         python_executable="python-test",
     )
 
@@ -341,7 +333,7 @@ def test_failed_training_does_not_write_postprocessing_files(tmp_path: Path) -> 
         raise subprocess.CalledProcessError(7, command)
 
     with pytest.raises(subprocess.CalledProcessError):
-        launcher.execute(config, worker_script=WORKER_SCRIPT, runner=fail)
+        launcher.execute(config, runner=fail)
 
     assert not (config.output_dir / "teleopit_train_config.json").exists()
     assert not (config.checkpoint_dir / "policy_manifest.json").exists()
@@ -371,7 +363,6 @@ def test_success_writes_resolved_config_and_one_manifest(
 
     manifest_path = launcher.execute(
         config,
-        worker_script=WORKER_SCRIPT,
         runner=run,
     )
 

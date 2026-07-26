@@ -1,1 +1,1 @@
-"""ACT training orchestration for Teleopit."""
+"""Policy training orchestration for Teleopit."""

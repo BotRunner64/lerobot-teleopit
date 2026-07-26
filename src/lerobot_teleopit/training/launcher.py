@@ -125,7 +125,6 @@ def parse_policy_overrides(values: Sequence[str]) -> tuple[tuple[str, str], ...]
 def build_launch_command(
     config: TrainConfig,
     *,
-    worker_script: str | Path,
     python_executable: str | Path | None = None,
 ) -> list[str]:
     executable = str(python_executable or sys.executable)
@@ -147,7 +146,8 @@ def build_launch_command(
 
     command.extend(
         [
-            str(worker_script),
+            "--module",
+            "lerobot_teleopit.training.worker",
             f"--teleopit-logger={config.logger}",
             f"--teleopit-logger-mode={config.logger_mode}",
             f"--teleopit-micro-batch-size={config.batch_size_per_device}",
@@ -204,18 +204,13 @@ def build_launch_command(
 def execute(
     config: TrainConfig,
     *,
-    worker_script: str | Path,
     runner: Callable[..., Any] = subprocess.run,
     python_executable: str | Path | None = None,
-) -> Path | None:
+) -> Path:
     command = build_launch_command(
         config,
-        worker_script=worker_script,
         python_executable=python_executable,
     )
-    if config.dry_run:
-        return None
-
     runner(command, check=True)
     resolved_path = config.output_dir / "teleopit_train_config.json"
     resolved_path.write_text(json.dumps(config.to_dict(), indent=2) + "\n", encoding="utf-8")

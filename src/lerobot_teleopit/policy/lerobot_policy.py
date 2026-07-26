@@ -157,7 +157,4 @@ def _load_runtime_config(
         raise ValueError(f"Unsupported LeRobot device: {device!r}")
     config = PreTrainedConfig.from_pretrained(checkpoint)
     config.device = device
-    adapter_class = get_adapter_class(config.type)
-    if adapter_class.policy_type != config.type:
-        raise AssertionError("Policy adapter registry returned the wrong type")
     return torch, config, get_policy_class(config.type), make_pre_post_processors

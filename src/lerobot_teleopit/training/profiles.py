@@ -4,12 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-DEFAULT_BACKBONE_WEIGHTS = "ResNet18_Weights.IMAGENET1K_V1"
-
 
 @dataclass(frozen=True)
 class TrainingProfile:
-    policy_type: str
     display_name: str
     default_steps: int
     default_batch_size: int
@@ -34,7 +31,6 @@ class TrainingProfile:
 
 _PROFILES = {
     "act": TrainingProfile(
-        policy_type="act",
         display_name="ACT",
         default_steps=150_000,
         default_batch_size=32,
@@ -48,11 +44,10 @@ _PROFILES = {
         training_steps_field=None,
         policy_defaults=(
             ("vision_backbone", "resnet18"),
-            ("pretrained_backbone_weights", DEFAULT_BACKBONE_WEIGHTS),
+            ("pretrained_backbone_weights", "ResNet18_Weights.IMAGENET1K_V1"),
         ),
     ),
     "groot": TrainingProfile(
-        policy_type="groot",
         display_name="GR00T N1.7",
         default_steps=20_000,
         default_batch_size=1,

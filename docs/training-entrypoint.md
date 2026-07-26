@@ -1,54 +1,127 @@
 # Unified training entry point
 
-`python scripts/train_policy.py --policy <type>` is the single public training interface. Install
-the required extras into the project virtual environment and activate it before invoking the
-script. The launcher owns behavior shared by every policy: dataset and output validation, explicit
-CUDA/DDP selection, logging, resolved configuration, checkpoint naming, and deployable manifest
-creation.
+`python scripts/train_policy.py --policy <type>` 是唯一公共训练入口。启动器只维护所有
+policy 共有的工作：数据与输出校验、设备选择、日志、resolved config、checkpoint
+命名和 manifest 创建。模型差异是 `training/profiles.py` 中的数据默认值；只有上游训练
+流程确实不同，才应增加定制代码。
 
-Policy-specific defaults live in the explicit registry in `training/profiles.py`. A profile is data,
-not a second training implementation: it selects the default horizon, batch size, steps, checkpoint
-frequency, project name, and LeRobot policy fields. ACT and GR00T both execute the same worker and
-use LeRobot's policy, optimizer, scheduler, DDP, and checkpoint components. The worker only adds the
-gradient-accumulation execution that LeRobot 0.6's loop lacks.
+## Setup
 
-Current defaults (steps and checkpoint intervals are optimizer updates):
+ACT 使用：
 
-| Policy | Steps | Micro-batch/device | Accumulation | Global batch | Chunk | Checkpoint action steps | Save every |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| ACT | 150,000 | 32 | 1 | `32 × world size` | 50 | 3 | 25,000 |
-| GR00T N1.7 | 20,000 | 1 | 8 | `8 × world size` | 40 | 40 | 1,000 |
+```bash
+uv sync --extra dataset --extra train --extra dev
+```
 
-`Chunk` is the trained prediction horizon. `Checkpoint action steps` is LeRobot's serialized native
-rollout default, not the host deployment horizon. Serving requires an explicit
-`--execution-horizon` in `[1, chunk_size]`; GR00T also caps it to the processor's effective action
-horizon.
+GR00T N1.7 再增加 `--extra groot`。模型权重不在仓库中；首次使用可能从 Hugging Face
+或 torchvision 下载。
 
-`--devices` is required at launch because GPU allocation is a runtime resource, not a policy
-default. With the GR00T defaults, four GPUs produce global batch 32 and eight GPUs produce global
-batch 64. Set `--gradient-accumulation-steps 4` on eight GPUs when an experiment specifically needs
-to preserve global batch 32.
+## Defaults
 
-Training evaluation is disabled: the launcher fixes the environment evaluation frequency and
-held-out-dataset evaluation interval to zero and uses the complete dataset for training.
+steps 和 save interval 都以 optimizer update 为单位：
 
-When accumulation is greater than one, the worker splits the effective local batch before policy
-preprocessing. Each micro-batch therefore gets its own GR00T visual-token preprocessing and model
-forward pass. Gradient clipping, optimizer stepping, LR scheduling, logging step numbers, and
-checkpoint intervals happen once after all micro-batches have contributed.
+| Policy | Steps | Micro-batch/device | Accumulation | Chunk | Checkpoint action steps | Save every |
+|---|---:|---:|---:|---:|---:|---:|
+| ACT | 150,000 | 32 | 1 | 50 | 3 | 25,000 |
+| GR00T N1.7 | 20,000 | 1 | 8 | 40 | 40 | 1,000 |
 
-Common behavior has named options such as `--steps`, `--devices`,
-`--gradient-accumulation-steps`, `--chunk-size`, `--logger`, and `--dry-run`. Less common model
-fields use repeated `--policy-arg NAME=VALUE`; the launcher forwards
-them under LeRobot's `--policy.*` namespace while protecting fields managed by the common contract.
-This keeps the stable interface small without preventing model-specific experiments.
+ACT 默认使用 ImageNet 预训练 ResNet18。GR00T 的基础模型和 processor 约束见
+[`groot-n17.md`](groot-n17.md)。
 
-To add another policy:
+`chunk_size` 是训练得到的预测长度。checkpoint 中的 `n_action_steps` 是 LeRobot 原生
+rollout 默认值，不是部署长度；服务端必须独立指定 `--execution-horizon`。
 
-1. Add one `TrainingProfile` registry entry with safe defaults.
-2. Add its dependency extra if the locked environment does not already contain it.
-3. Add a dry-run command expansion test and a manifest/serving adapter contract test.
-4. Add custom launcher code only when the policy genuinely cannot use the shared LeRobot worker.
+## Stable interface
 
-There is no entry-point discovery or training plugin lifecycle. A policy that only differs in
-configuration does not need a new class, CLI, shell script, or worker.
+最小命令只需要 policy、数据集和设备：
+
+```bash
+python scripts/train_policy.py \
+  --policy act \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0
+```
+
+稳定的公共参数包括：
+
+- `--dataset-root`：必须包含 `meta/info.json`；
+- `--dataset-repo-id`：默认 `local/<dataset-directory>`；
+- `--devices`：必须是 `cpu` 或显式 CUDA device 列表；
+- `--steps`、`--batch-size-per-device`、`--gradient-accumulation-steps`；
+- `--workers-per-device`、`--save-every`、`--seed`；
+- `--chunk-size`、`--action-steps`；
+- `--precision`、`--logger`、`--logger-mode`、`--project`；
+- `--output-dir`、`--run-name`、`--dry-run`。
+
+不常用的模型字段通过可重复的 `--policy-arg NAME=VALUE` 覆盖：
+
+```bash
+python scripts/train_policy.py \
+  --policy act \
+  --dataset-root data/lerobot/teleopit_v3 \
+  --devices 0 \
+  --policy-arg vision_backbone=resnet34
+```
+
+公共契约管理的字段（如 `type`、`device`、`chunk_size`、`n_action_steps` 和
+`max_steps`）不能用 `--policy-arg` 绕过。
+
+## Devices and batches
+
+多张 CUDA 卡自动使用 Accelerate DDP，一张卡对应一个进程。有效 global batch 为：
+
+```text
+micro-batch per device × accumulation steps × number of devices
+```
+
+`--steps` 始终表示 optimizer updates；增加 GPU 会增加每个 update 和整个 run 处理的
+样本数，启动器不会自动缩放学习率或减少 steps。
+
+LeRobot 0.6 的训练循环没有所需的梯度累积语义，因此 worker 在 policy preprocessing
+之前拆分每个 device 的有效 batch。所有 micro-batch 完成后只执行一次 gradient clip、
+optimizer step、scheduler step 和日志/checkpoint step。DDP 包装、数据分片和 checkpoint
+序列化仍由 LeRobot 负责。
+
+训练固定关闭 evaluation，并使用全部 episode。`cpu` 只用于启动器冒烟，且必须使用
+`--precision no`。
+
+## Logging
+
+`--logger` 支持：
+
+- `none`：仅本地输出，默认值；
+- `wandb`：LeRobot 原生 W&B；
+- `swanlab`：SwanLab 的 W&B compatibility hook；
+- `both`：同时写入 SwanLab 和 W&B。
+
+API key 只通过 `SWANLAB_API_KEY` 或 `WANDB_API_KEY` 提供。`--logger-mode offline`
+使所选 logger 离线。checkpoint artifact 默认不上传；`--log-checkpoints` 只适用于
+`wandb` 或 `both`。
+
+SwanLab 每个 tag 最多 20 个字符，因此 `swanlab` 和 `both` 会禁用 LeRobot 自动生成的
+W&B tags；完整配置仍写入实验配置。
+
+## Outputs
+
+可用 `--dry-run` 在不创建输出的情况下检查最终命令。正常训练要求 output directory
+不存在。所有 rank 成功后，父进程才额外写入：
+
+```text
+<output-dir>/
+├── teleopit_train_config.json
+└── checkpoints/last/pretrained_model/policy_manifest.json
+```
+
+失败的训练不会创建 manifest。策略服务只接受由统一训练入口完成、且带有 manifest
+的最终 checkpoint。
+
+## Adding a policy
+
+新增 policy 的最小步骤：
+
+1. 在 `training/profiles.py` 增加一个 profile；
+2. 需要时增加 dependency extra；
+3. 增加 dry-run 命令展开测试和 serving adapter 契约测试；
+4. 只有不能复用现有 worker 时才增加 launcher 分支。
+
+不使用 entry-point discovery、训练插件生命周期或每个模型一套 shell/CLI。
