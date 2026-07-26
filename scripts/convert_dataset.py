@@ -16,6 +16,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repo-id", required=True)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="HDF5 preparation and video decoder threads (default: 4)",
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser
 
@@ -31,6 +37,7 @@ def main() -> None:
         output_root=args.output,
         repo_id=args.repo_id,
         force=args.force,
+        workers=args.workers,
     )
     print(
         f"Converted {report['episodes']} episodes / {report['frames']} frames "

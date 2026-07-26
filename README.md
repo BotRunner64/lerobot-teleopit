@@ -45,13 +45,14 @@ python scripts/merge_raw_datasets.py \
 python scripts/convert_dataset.py \
   --source /path/to/teleopit/raw \
   --output data/lerobot/teleopit_v3 \
-  --repo-id local/teleopit_v3
+  --repo-id local/teleopit_v3 \
+  --workers 4
 ```
 
 转换器严格校验 schema、manifest 和 HDF5，并在唯一一次输入视频解码中检查帧数、帧率和
-分辨率。视频通过 LeRobot 官方 streaming writer 和 H.264 编码器写入。输出非空时必须
-显式传入 `--force`。转换完成后直接写入 `teleopit_conversion.json`，不再重新加载或
-检查 LeRobot 输出。
+分辨率。HDF5 预处理和视频解码使用 `--workers` 个线程，LeRobot 输出仍按 episode
+顺序写入。输出非空时必须显式传入 `--force`。转换完成后直接写入
+`teleopit_conversion.json`，不再重新加载或检查 LeRobot 输出。
 
 ## 训练
 

@@ -7,8 +7,10 @@ import logging
 import shutil
 import subprocess
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -47,19 +49,30 @@ def convert_dataset(
     output_root: str | Path,
     repo_id: str,
     force: bool = False,
+    workers: int = 4,
 ) -> dict[str, Any]:
     if not repo_id or "/" not in repo_id:
         raise ValueError("repo_id must have the stable form '<owner>/<dataset>'")
+    if workers < 1:
+        raise ValueError("workers must be positive")
     hand_calibration = HandCalibration.load()
     source = SourceDataset.load(source_root)
     output = Path(output_root).expanduser().resolve()
     _prepare_output(source.root, output, force=force)
 
-    LOGGER.info("Preparing %d episodes and %d frames", len(source.episodes), source.total_frames)
-    prepared = [
-        _prepare_episode(episode, fps=source.fps, hand_calibration=hand_calibration)
-        for episode in source.episodes
-    ]
+    LOGGER.info(
+        "Preparing %d episodes and %d frames with %d worker(s)",
+        len(source.episodes),
+        source.total_frames,
+        workers,
+    )
+    prepare = partial(
+        _prepare_episode,
+        fps=source.fps,
+        hand_calibration=hand_calibration,
+    )
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        prepared = list(executor.map(prepare, source.episodes))
 
     LeRobotDataset, RGBEncoderConfig, VideoEncodingManager = _lerobot_types()
     features = _lerobot_features(source.schema)
@@ -85,6 +98,7 @@ def convert_dataset(
                     expected_frames=episode.source.frames,
                     fps=source.fps,
                     image_shape=(480, 640, 3),
+                    decoder_threads=workers,
                 )
             ):
                 dataset.add_frame(
@@ -263,6 +277,7 @@ def iter_rgb_frames(
     expected_frames: int,
     fps: int,
     image_shape: tuple[int, int, int],
+    decoder_threads: int = 1,
 ) -> Iterator[np.ndarray]:
     try:
         import av
@@ -281,6 +296,8 @@ def iter_rgb_frames(
             )
         if stream.average_rate is None or Fraction(stream.average_rate) != Fraction(fps, 1):
             raise ValueError(f"{path} average frame rate must be {fps}, got {stream.average_rate}")
+        stream.thread_type = "AUTO"
+        stream.codec_context.thread_count = decoder_threads
         count = 0
         for frame in container.decode(stream):
             if count >= expected_frames:
