@@ -21,12 +21,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
-        "--execution-horizon",
-        type=int,
-        help=(
-            "required for the lerobot backend; execute this many leading actions "
-            "from each model prediction"
-        ),
+        "--act-temporal-ensemble-coeff",
+        type=float,
+        default=0.01,
+        help="ACT timestamp-aligned chunk ensemble coefficient (default: 0.01)",
+    )
+    parser.add_argument(
+        "--no-act-temporal-ensemble",
+        action="store_true",
+        help="disable ACT temporal chunk aggregation for diagnosis",
     )
     parser.add_argument(
         "--record-dir",
@@ -48,7 +51,6 @@ def validate_backend_args(
             dataset_root=args.dataset_root,
             repo_id=args.repo_id,
             checkpoint=args.checkpoint,
-            execution_horizon=args.execution_horizon,
         )
     except ValueError as exc:
         parser.error(str(exc))
@@ -72,7 +74,11 @@ def main() -> None:
         chunk_size=args.chunk_size,
         checkpoint=args.checkpoint,
         device=args.device,
-        execution_horizon=args.execution_horizon,
+        act_temporal_ensemble_coeff=(
+            None
+            if args.no_act_temporal_ensemble
+            else args.act_temporal_ensemble_coeff
+        ),
         record_dir=args.record_dir,
     )
 

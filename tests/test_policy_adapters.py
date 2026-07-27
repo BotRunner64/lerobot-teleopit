@@ -77,7 +77,7 @@ def test_registry_is_explicit_and_rejects_unknown_policy() -> None:
 
 def test_act_adapter_preserves_projection_behavior(tmp_path) -> None:
     manifest = SimpleNamespace(chunk_size=50, n_action_steps=3, dataset_fps=30)
-    adapter = ActAdapter(_act_config(), manifest)
+    adapter = ActAdapter(_act_config(), manifest, temporal_ensemble_coeff=None)
     actions = np.zeros((1, 50, 50), dtype=np.float32)
     actions[:, :, 3] = 2.0
     actions[:, :, 36:48] = 0.5
@@ -88,6 +88,35 @@ def test_act_adapter_preserves_projection_behavior(tmp_path) -> None:
     assert canonical.shape == (50, 50)
     assert canonical[0, 36] == 0.0
     np.testing.assert_allclose(canonical[:, 3:7], np.tile([1, 0, 0, 0], (50, 1)))
+
+
+def test_act_adapter_ensembles_timestamp_aligned_chunks_and_resets(tmp_path) -> None:
+    manifest = SimpleNamespace(chunk_size=50, n_action_steps=3, dataset_fps=30)
+    adapter = ActAdapter(_act_config(), manifest, temporal_ensemble_coeff=0.01)
+    old = np.zeros((1, 50, 50), dtype=np.float32)
+    old[:, :, 2] = 0.78
+    old[:, :, 3] = 1.0
+    old[:, :, 36:48] = 0.5
+    new = old.copy()
+    new[:, :, 7] = 1.0
+
+    adapter.adapt_actions(old, _observation(tmp_path, timestamp=1_000_000_000))
+    actual = adapter.adapt_actions(new, _observation(tmp_path, timestamp=1_100_000_000))
+
+    new_weight = np.exp(-0.01) / (1.0 + np.exp(-0.01))
+    np.testing.assert_allclose(actual[:47, 7], new_weight, rtol=0.0, atol=1e-7)
+    np.testing.assert_array_equal(actual[47:, 7], np.ones(3, dtype=np.float32))
+
+    class FakePolicy:
+        def reset(self) -> None:
+            pass
+
+    adapter.reset(FakePolicy())
+    reset_result = adapter.adapt_actions(
+        new,
+        _observation(tmp_path, timestamp=2_000_000_000),
+    )
+    np.testing.assert_array_equal(reset_result, new[0])
 
 
 def test_groot_batch_preserves_language_task(tmp_path) -> None:
@@ -176,28 +205,24 @@ def test_shared_runtime_selects_groot_and_preserves_task(tmp_path, monkeypatch) 
         lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
     )
 
-    runtime = LeRobotPolicy(
-        tmp_path / "checkpoint",
-        device="cpu",
-        execution_horizon=15,
-    )
+    runtime = LeRobotPolicy(tmp_path / "checkpoint", device="cpu")
     runtime.reset("session", "pick up the cup")
     chunk = runtime.get_action(_observation(tmp_path, timestamp=2))
 
     assert runtime.describe().policy_type == "groot"
-    assert runtime.describe().max_action_horizon == 15
-    assert chunk.actions.shape == (15, 50)
+    assert runtime.describe().max_action_horizon == 40
+    assert chunk.actions.shape == (40, 50)
     assert observed == {
         "checkpoint": (tmp_path / "checkpoint").resolve(),
         "local_files_only": True,
         "processor_type": "groot",
-        "runtime_n_action_steps": 15,
+        "runtime_n_action_steps": 40,
         "reset": True,
         "task": "pick up the cup",
     }
 
 
-def test_shared_runtime_rejects_groot_horizon_beyond_processor_limit(
+def test_shared_runtime_clamps_groot_horizon_to_processor_limit(
     tmp_path,
     monkeypatch,
 ) -> None:
@@ -208,12 +233,25 @@ def test_shared_runtime_rejects_groot_horizon_beyond_processor_limit(
     manifest = _manifest()
     manifest.policy_type = "groot"
     manifest.checkpoint_id = "groot-test"
+    observed: dict[str, object] = {}
+
+    class FakePolicy:
+        def reset(self) -> None:
+            pass
+
+        def predict_action_chunk(self, batch):
+            del batch
+            actions = torch.zeros((1, 16, 50), dtype=torch.float32)
+            actions[:, :, 3] = 1.0
+            actions[:, :, 36:48] = 0.5
+            return actions
 
     class FakePolicyClass:
         @classmethod
         def from_pretrained(cls, checkpoint, **kwargs):
-            del checkpoint, kwargs
-            raise AssertionError("model must not load for an invalid execution horizon")
+            del checkpoint
+            observed["runtime_n_action_steps"] = kwargs["config"].n_action_steps
+            return FakePolicy()
 
     def make_processors(**kwargs):
         del kwargs
@@ -229,16 +267,16 @@ def test_shared_runtime_rejects_groot_horizon_beyond_processor_limit(
         lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
     )
 
-    with pytest.raises(ValueError, match=r"effective GR00T horizon 16"):
-        LeRobotPolicy(
-            tmp_path / "checkpoint",
-            device="cpu",
-            execution_horizon=17,
-        )
-    assert config.n_action_steps == 40
+    runtime = LeRobotPolicy(tmp_path / "checkpoint", device="cpu")
+    chunk = runtime.get_action(_observation(tmp_path, timestamp=2))
+
+    assert observed["runtime_n_action_steps"] == 16
+    assert config.n_action_steps == 16
+    assert runtime.describe().max_action_horizon == 16
+    assert chunk.actions.shape == (16, 50)
 
 
-def test_shared_runtime_execution_horizon_overrides_checkpoint_action_steps(
+def test_shared_runtime_act_returns_full_trained_chunk_without_overriding_action_steps(
     tmp_path,
     monkeypatch,
 ) -> None:
@@ -283,32 +321,11 @@ def test_shared_runtime_execution_horizon_overrides_checkpoint_action_steps(
         lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
     )
 
-    runtime = LeRobotPolicy(
-        tmp_path / "checkpoint",
-        device="cpu",
-        execution_horizon=15,
-    )
+    runtime = LeRobotPolicy(tmp_path / "checkpoint", device="cpu")
     runtime.reset("session", "pick up the cup")
     chunk = runtime.get_action(_observation(tmp_path, timestamp=2))
 
-    assert config.n_action_steps == 15
-    assert runtime.describe().max_action_horizon == 15
-    assert chunk.actions.shape == (15, 50)
-    np.testing.assert_array_equal(chunk.actions[:, 2], np.arange(15, dtype=np.float32))
-
-
-@pytest.mark.parametrize("execution_horizon", [0, 51, True, 1.5])
-def test_shared_runtime_rejects_invalid_execution_horizon(
-    tmp_path,
-    monkeypatch,
-    execution_horizon,
-) -> None:
-    manifest = SimpleNamespace(chunk_size=50)
-    monkeypatch.setattr(runtime_module.PolicyManifest, "load", lambda checkpoint: manifest)
-
-    with pytest.raises(ValueError, match=r"execution_horizon.*\[1, 50\]"):
-        LeRobotPolicy(
-            tmp_path / "checkpoint",
-            device="cpu",
-            execution_horizon=execution_horizon,
-        )
+    assert config.n_action_steps == 3
+    assert runtime.describe().max_action_horizon == 50
+    assert chunk.actions.shape == (50, 50)
+    np.testing.assert_array_equal(chunk.actions[:, 2], np.arange(50, dtype=np.float32))

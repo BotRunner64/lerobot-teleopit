@@ -12,11 +12,15 @@ dependency.
 - The current client/server code and protocol tests define the network contract.
 - Protocol changes must be coordinated with
   `/home/wubingqian/project/my_project/Teleopit/teleopit/high_level_policy/`.
-- The deployment loop is chunk-synchronous: one request is in flight, the
-  returned `[T, 50]` actions execute at 30 Hz, and the next observation is
-  requested only after that chunk finishes.
+- The deployment loop is asynchronous and receding-horizon: at most one host
+  request is in flight while the current `[T, 50]` plan continues at 30 Hz, and
+  Teleopit submits a fresh observation every configured replan stride.
+- ACT responses aggregate overlapping predictions against the echoed onboard
+  monotonic observation timestamp before replacing the active plan.
 
 ## Design documents
 
+- Temporal ACT chunk aggregation:
+  [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)
 - Unified ACT/GR00T training entry point:
   [`docs/training-entrypoint.md`](docs/training-entrypoint.md)

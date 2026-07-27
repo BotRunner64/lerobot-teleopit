@@ -18,19 +18,10 @@ class LeRobotPolicy:
         checkpoint: str | Path,
         *,
         device: str = "cuda",
-        execution_horizon: int,
+        act_temporal_ensemble_coeff: float | None = 0.01,
     ) -> None:
         self._checkpoint = Path(checkpoint).expanduser().resolve()
         self.manifest = PolicyManifest.load(self._checkpoint)
-        if (
-            not isinstance(execution_horizon, int)
-            or isinstance(execution_horizon, bool)
-            or not 1 <= execution_horizon <= self.manifest.chunk_size
-        ):
-            raise ValueError(
-                "LeRobot execution_horizon must be an integer in "
-                f"[1, {self.manifest.chunk_size}], got {execution_horizon!r}"
-            )
         torch, config, policy_class, make_pre_post_processors = _load_runtime_config(
             self._checkpoint,
             device,
@@ -40,7 +31,10 @@ class LeRobotPolicy:
                 f"Checkpoint policy type {config.type!r} != manifest {self.manifest.policy_type!r}"
             )
         adapter_class = get_adapter_class(config.type)
-        self._adapter: PolicyAdapter = adapter_class(config, self.manifest)
+        adapter_kwargs: dict[str, object] = {}
+        if config.type == "act":
+            adapter_kwargs["temporal_ensemble_coeff"] = act_temporal_ensemble_coeff
+        self._adapter: PolicyAdapter = adapter_class(config, self.manifest, **adapter_kwargs)
         self._adapter.validate_config()
         preprocessor, postprocessor = make_pre_post_processors(
             policy_cfg=config,
@@ -49,19 +43,14 @@ class LeRobotPolicy:
             postprocessor_overrides={"device_processor": {"device": "cpu"}},
         )
         if config.type == "groot":
-            effective_horizon = _groot_effective_execution_horizon(
+            action_horizon = _groot_effective_action_horizon(
                 preprocessor,
                 self.manifest.chunk_size,
+                self.manifest.n_action_steps,
             )
-            if execution_horizon > effective_horizon:
-                raise ValueError(
-                    "LeRobot execution_horizon must not exceed the effective "
-                    f"GR00T horizon {effective_horizon}, got {execution_horizon}"
-                )
-        # n_action_steps is not part of the learned ACT/GR00T weight shape. Keep
-        # the serialized value covered by manifest validation above, then apply
-        # the explicit deployment horizon before model creation.
-        config.n_action_steps = execution_horizon
+            config.n_action_steps = action_horizon
+        else:
+            action_horizon = self.manifest.chunk_size
 
         policy = policy_class.from_pretrained(
             self._checkpoint,
@@ -75,14 +64,14 @@ class LeRobotPolicy:
         self._preprocessor = preprocessor
         self._postprocessor = postprocessor
         self._device = device
-        self._execution_horizon = execution_horizon
+        self._action_horizon = action_horizon
 
     def describe(self) -> PolicyDescription:
         return PolicyDescription(
             policy_type=self.manifest.policy_type,
             policy_id=self.manifest.checkpoint_id,
             dataset_fps=self.manifest.dataset_fps,
-            max_action_horizon=self._execution_horizon,
+            max_action_horizon=self._action_horizon,
         )
 
     def reset(self, session_id: str, task: str) -> None:
@@ -109,14 +98,13 @@ class LeRobotPolicy:
             )
         actions = physical.detach().cpu().numpy()
         canonical = self._adapter.adapt_actions(actions, observation)
-        return ActionChunk(
-            actions=canonical[: self._execution_horizon].copy(),
-        )
+        return ActionChunk(actions=canonical.copy())
 
 
-def _groot_effective_execution_horizon(
+def _groot_effective_action_horizon(
     preprocessor: Any,
     chunk_size: int,
+    n_action_steps: int,
 ) -> int:
     pack_steps = [
         step
@@ -126,7 +114,7 @@ def _groot_effective_execution_horizon(
     if len(pack_steps) != 1:
         raise ValueError("GR00T preprocessor must contain exactly one action-horizon packing step")
     pack_step = pack_steps[0]
-    horizons = [chunk_size]
+    horizons = [chunk_size, n_action_steps]
     for name in ("action_horizon", "valid_action_horizon"):
         value = getattr(pack_step, name)
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:

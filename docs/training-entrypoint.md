@@ -29,7 +29,9 @@ ACT 默认使用 ImageNet 预训练 ResNet18。GR00T 的基础模型和 processo
 [`groot-n17.md`](groot-n17.md)。
 
 `chunk_size` 是训练得到的预测长度。checkpoint 中的 `n_action_steps` 是 LeRobot 原生
-rollout 默认值，不是部署长度；服务端必须独立指定 `--execution-horizon`。
+rollout 默认值，不是端侧执行长度；ACT 服务返回完整 `chunk_size`，GR00T 服务自动采用
+checkpoint 与 processor 的最大有效 horizon，端侧用 `high_level_policy.replan_steps`
+独立控制异步重规划步长。
 
 ## Stable interface
 

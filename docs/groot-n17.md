@@ -71,11 +71,10 @@ warmup。
 python scripts/run_policy_server.py \
   --backend lerobot \
   --checkpoint /path/to/pretrained_model \
-  --device cuda \
-  --execution-horizon 40
+  --device cuda
 ```
 
-部署 horizon 不得超过 checkpoint `chunk_size`、processor `action_horizon` 和
-`valid_action_horizon` 三者的最小值。GR00T 输出的 hand closure 不在主机端裁剪；
-任何超出 canonical `[0, 1]` 的值都会被拒绝，以免隐藏 embodiment 或 normalization
-错误。
+服务自动取 checkpoint `chunk_size`、`n_action_steps`、processor `action_horizon` 和
+`valid_action_horizon` 的最小值作为有效预测 horizon。GR00T 输出的 hand closure
+不在主机端裁剪；任何超出 canonical `[0, 1]` 的值都会被拒绝，以免隐藏 embodiment
+或 normalization 错误。

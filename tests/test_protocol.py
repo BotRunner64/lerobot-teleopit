@@ -164,33 +164,27 @@ def test_server_cli_uses_one_lerobot_backend() -> None:
             "lerobot",
             "--checkpoint",
             "model",
-            "--execution-horizon",
-            "15",
         ]
     )
     assert args.backend == "lerobot"
     assert str(args.checkpoint) == "model"
-    assert args.execution_horizon == 15
+    assert args.act_temporal_ensemble_coeff == pytest.approx(0.01)
+    assert not args.no_act_temporal_ensemble
     validate_backend_args(parser, args)
 
-    missing_horizon = parser.parse_args(
-        ["--backend", "lerobot", "--checkpoint", "model"]
-    )
-    with pytest.raises(SystemExit):
-        validate_backend_args(parser, missing_horizon)
-
-    replay_override = parser.parse_args(
+    disabled_ensemble = parser.parse_args(
         [
-            "--dataset-root",
-            "data",
-            "--repo-id",
-            "local/test",
-            "--execution-horizon",
-            "15",
+            "--backend",
+            "lerobot",
+            "--checkpoint",
+            "model",
+            "--no-act-temporal-ensemble",
         ]
     )
+    assert disabled_ensemble.no_act_temporal_ensemble
+
     with pytest.raises(SystemExit):
-        validate_backend_args(parser, replay_override)
+        parser.parse_args(["--execution-horizon", "15"])
 
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--backend", "act"])

@@ -323,11 +323,8 @@ def validate_server_options(
     dataset_root: str | Path | None,
     repo_id: str | None,
     checkpoint: str | Path | None,
-    execution_horizon: int | None,
 ) -> None:
     if backend == "replay":
-        if execution_horizon is not None:
-            raise ValueError("--execution-horizon is only valid with --backend lerobot")
         if dataset_root is None or repo_id is None:
             raise ValueError("replay backend requires --dataset-root and --repo-id")
         return
@@ -335,8 +332,6 @@ def validate_server_options(
         raise ValueError(f"Unsupported policy backend: {backend}")
     if checkpoint is None:
         raise ValueError("lerobot backend requires --checkpoint")
-    if execution_horizon is None:
-        raise ValueError("lerobot backend requires --execution-horizon")
 
 
 def serve_policy(
@@ -350,7 +345,7 @@ def serve_policy(
     chunk_size: int = 15,
     checkpoint: str | Path | None = None,
     device: str = "cuda",
-    execution_horizon: int | None = None,
+    act_temporal_ensemble_coeff: float | None = 0.01,
     record_dir: str | Path | None = None,
 ) -> None:
     validate_server_options(
@@ -358,7 +353,6 @@ def serve_policy(
         dataset_root=dataset_root,
         repo_id=repo_id,
         checkpoint=checkpoint,
-        execution_horizon=execution_horizon,
     )
     if backend == "replay":
         policy: Policy = ReplayPolicy.from_lerobot(
@@ -374,7 +368,7 @@ def serve_policy(
         policy = LeRobotPolicy(
             checkpoint,
             device=device,
-            execution_horizon=execution_horizon,
+            act_temporal_ensemble_coeff=act_temporal_ensemble_coeff,
         )
 
     recorder = None
@@ -396,7 +390,11 @@ def serve_policy(
                 "chunk_size": chunk_size,
                 "checkpoint": None if checkpoint_path is None else str(checkpoint_path),
                 "device": device,
-                "execution_horizon": execution_horizon,
+                "act_temporal_ensemble_coeff": (
+                    act_temporal_ensemble_coeff
+                    if policy_description.policy_type == "act"
+                    else None
+                ),
                 "bind": bind,
             },
         )

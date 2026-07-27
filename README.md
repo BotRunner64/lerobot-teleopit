@@ -100,13 +100,18 @@ python scripts/run_policy_server.py \
   --backend lerobot \
   --checkpoint /path/to/pretrained_model \
   --device cuda \
-  --execution-horizon 15 \
+  --act-temporal-ensemble-coeff 0.01 \
   --bind tcp://127.0.0.1:5555
 ```
 
-`--execution-horizon` 是必填的部署长度，不会修改 checkpoint。服务返回预测 chunk 的
-这个前缀；Teleopit 以 30 Hz 完整执行后才发送下一份 observation。任意时刻只有一个
-请求和一个执行中的 chunk，不做重叠推理或 temporal ensemble。
+ACT 自动返回完整的 checkpoint `chunk_size`；GR00T 自动采用 checkpoint 与 processor
+共同支持的最大有效 horizon。异步 Teleopit 客户端在当前计划继续以 30 Hz 执行时，每
+`replan_steps` 提交一次新 observation；任意时刻最多有一个主机请求在途。
+
+ACT 默认缓存重叠的完整模型预测，并使用请求中回显的板载单调时间戳做 temporal
+aggregation；默认系数是 `0.01`，仅在对照诊断时使用
+`--no-act-temporal-ensemble`。设计和时间对齐语义见
+[`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)。
 
 现场问题需要保留服务输入输出时，可增加：
 

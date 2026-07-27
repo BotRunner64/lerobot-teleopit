@@ -17,12 +17,12 @@ keeps optional policy dependencies lazy. Adding a policy requires one adapter mo
 entry, its dependency extra, and contract tests. The server, network protocol, and generic LeRobot
 runtime should not change.
 
-Do not add a new abstraction until at least two adapters need the same behavior. The shared runtime
-requires an explicit deployment `execution_horizon` and returns that leading prefix so the onboard
-runtime can execute one complete chunk before requesting the next observation. `chunk_size` remains
-the checkpoint's trained prediction horizon, while the serialized `n_action_steps` remains part of
-the artifact signature and is overridden only in the in-memory runtime config. Model-family-specific
-output projection remains in its adapter.
+Do not add a new abstraction until at least two adapters need the same behavior. The onboard runtime
+controls its asynchronous replan stride independently of the host prediction horizon. ACT returns
+the full trained `chunk_size`; GR00T derives its effective horizon from checkpoint and processor
+limits. The serialized `n_action_steps` remains part of the artifact signature and is not exposed as
+a deployment knob. ACT timestamp-aligned temporal aggregation remains inside `ActAdapter`;
+model-family-specific output projection remains in its adapter.
 
 The manifest stores the common deployable contract and derives `policy_type` from LeRobot's
 `config.json`. Model hyperparameters and embodiment settings stay in that config instead of being
