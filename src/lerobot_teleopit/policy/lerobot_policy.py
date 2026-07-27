@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+import math
+import time
 from pathlib import Path
 from typing import Any
 
 from lerobot_teleopit.policy.adapter import PolicyAdapter, get_adapter_class
 from lerobot_teleopit.policy.base import ActionChunk, Observation, PolicyDescription, PolicyError
+from lerobot_teleopit.policy.groot_rtc import GrootRTCController
 from lerobot_teleopit.policy.manifest import PolicyManifest
+
+LOGGER = logging.getLogger(__name__)
 
 
 class LeRobotPolicy:
@@ -19,7 +25,13 @@ class LeRobotPolicy:
         *,
         device: str = "cuda",
         act_temporal_ensemble_coeff: float | None = 0.01,
+        groot_rtc_execution_horizon: int | None = None,
+        groot_rtc_ramp_rate: float | None = None,
     ) -> None:
+        _validate_groot_rtc_options(
+            execution_horizon=groot_rtc_execution_horizon,
+            ramp_rate=groot_rtc_ramp_rate,
+        )
         self._checkpoint = Path(checkpoint).expanduser().resolve()
         self.manifest = PolicyManifest.load(self._checkpoint)
         torch, config, policy_class, make_pre_post_processors = _load_runtime_config(
@@ -30,6 +42,18 @@ class LeRobotPolicy:
             raise ValueError(
                 f"Checkpoint policy type {config.type!r} != manifest {self.manifest.policy_type!r}"
             )
+        rtc_requested = groot_rtc_execution_horizon is not None
+        if config.type != "groot" and (
+            rtc_requested or groot_rtc_ramp_rate is not None
+        ):
+            raise ValueError("GR00T RTC options require a GR00T checkpoint")
+        if rtc_requested and bool(getattr(config, "use_relative_actions", False)):
+            raise ValueError(
+                "Teleopit GR00T RTC currently requires use_relative_actions=false; "
+                "native relative-action prefixes need observation-state re-anchoring"
+            )
+        if groot_rtc_ramp_rate is not None:
+            config.rtc_ramp_rate = float(groot_rtc_ramp_rate)
         adapter_class = get_adapter_class(config.type)
         adapter_kwargs: dict[str, object] = {}
         if config.type == "act":
@@ -51,6 +75,33 @@ class LeRobotPolicy:
             config.n_action_steps = action_horizon
         else:
             action_horizon = self.manifest.chunk_size
+
+        self._groot_rtc: GrootRTCController | None = None
+        if rtc_requested:
+            from lerobot.policies.rtc.configuration_rtc import RTCConfig
+
+            config.rtc_config = RTCConfig(
+                enabled=True,
+                execution_horizon=groot_rtc_execution_horizon,
+            )
+            self._groot_rtc = GrootRTCController(
+                torch,
+                action_horizon=action_horizon,
+                execution_horizon=groot_rtc_execution_horizon,
+                action_fps=self.manifest.dataset_fps,
+            )
+            LOGGER.info(
+                "GR00T RTC enabled: execution_horizon=%d action_horizon=%d "
+                "action_fps=%d ramp_rate=%s",
+                groot_rtc_execution_horizon,
+                action_horizon,
+                self.manifest.dataset_fps,
+                (
+                    "checkpoint-default"
+                    if groot_rtc_ramp_rate is None
+                    else f"{groot_rtc_ramp_rate:.6g}"
+                ),
+            )
 
         policy = policy_class.from_pretrained(
             self._checkpoint,
@@ -77,8 +128,19 @@ class LeRobotPolicy:
     def reset(self, session_id: str, task: str) -> None:
         del session_id, task
         self._adapter.reset(self._policy)
+        if self._groot_rtc is not None:
+            self._groot_rtc.reset()
 
     def get_action(self, observation: Observation) -> ActionChunk:
+        started = time.perf_counter()
+        rtc_inputs = None
+        if self._groot_rtc is not None:
+            try:
+                rtc_inputs = self._groot_rtc.prepare(
+                    observation.onboard_monotonic_timestamp_ns
+                )
+            except ValueError as exc:
+                raise PolicyError(f"GR00T RTC input preparation failed: {exc}") from exc
         batch = self._adapter.build_batch(observation, self._torch)
         processed = self._preprocessor(batch)
         device_type = self._torch.device(self._device).type
@@ -89,7 +151,22 @@ class LeRobotPolicy:
                 enabled=bool(self._config.use_amp),
             ),
         ):
-            normalized = self._policy.predict_action_chunk(processed)
+            if rtc_inputs is not None and rtc_inputs.prev_chunk_left_over is not None:
+                normalized = self._policy.predict_action_chunk(
+                    processed,
+                    inference_delay=rtc_inputs.inference_delay,
+                    prev_chunk_left_over=rtc_inputs.prev_chunk_left_over,
+                )
+            else:
+                normalized = self._policy.predict_action_chunk(processed)
+        rtc_actions = None
+        if self._groot_rtc is not None:
+            if not isinstance(normalized, self._torch.Tensor):
+                raise PolicyError(
+                    "GR00T RTC requires predict_action_chunk to return a Tensor, "
+                    f"got {type(normalized).__name__}"
+                )
+            rtc_actions = normalized.detach().clone()
         physical = self._postprocessor(normalized)
         if not isinstance(physical, self._torch.Tensor):
             raise PolicyError(
@@ -98,6 +175,30 @@ class LeRobotPolicy:
             )
         actions = physical.detach().cpu().numpy()
         canonical = self._adapter.adapt_actions(actions, observation)
+        if self._groot_rtc is not None:
+            try:
+                self._groot_rtc.commit(
+                    rtc_actions,
+                    source_timestamp_ns=observation.onboard_monotonic_timestamp_ns,
+                    latency_s=time.perf_counter() - started,
+                )
+            except ValueError as exc:
+                raise PolicyError(f"GR00T RTC state update failed: {exc}") from exc
+            if rtc_inputs is not None:
+                LOGGER.debug(
+                    "GR00T RTC source_timestamp_ns=%d source_age_steps=%s "
+                    "overlap_steps=%d estimated_delay_steps=%d "
+                    "estimated_latency_ms=%.3f",
+                    observation.onboard_monotonic_timestamp_ns,
+                    (
+                        "none"
+                        if rtc_inputs.source_age_steps is None
+                        else f"{rtc_inputs.source_age_steps:.3f}"
+                    ),
+                    rtc_inputs.overlap_steps,
+                    rtc_inputs.inference_delay,
+                    rtc_inputs.estimated_latency_ms,
+                )
         return ActionChunk(actions=canonical.copy())
 
 
@@ -121,6 +222,29 @@ def _groot_effective_action_horizon(
             raise ValueError(f"GR00T preprocessor {name} must be a positive integer, got {value!r}")
         horizons.append(value)
     return min(horizons)
+
+
+def _validate_groot_rtc_options(
+    *,
+    execution_horizon: object,
+    ramp_rate: object,
+) -> None:
+    if execution_horizon is not None and (
+        not isinstance(execution_horizon, int)
+        or isinstance(execution_horizon, bool)
+        or execution_horizon <= 0
+    ):
+        raise ValueError("GR00T RTC execution_horizon must be a positive integer")
+    if ramp_rate is not None:
+        if execution_horizon is None:
+            raise ValueError("GR00T RTC ramp_rate requires execution_horizon")
+        if (
+            not isinstance(ramp_rate, (int, float))
+            or isinstance(ramp_rate, bool)
+            or not math.isfinite(float(ramp_rate))
+            or float(ramp_rate) <= 0.0
+        ):
+            raise ValueError("GR00T RTC ramp_rate must be finite and > 0")
 
 
 def _load_runtime_config(

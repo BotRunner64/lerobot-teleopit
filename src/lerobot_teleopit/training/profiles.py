@@ -62,6 +62,7 @@ _PROFILES = {
         policy_defaults=(
             ("base_model_path", "nvidia/GR00T-N1.7-3B"),
             ("embodiment_tag", "new_embodiment"),
+            ("use_relative_actions", "false"),
             ("use_bf16", "true"),
             ("tune_llm", "false"),
             ("tune_visual", "false"),

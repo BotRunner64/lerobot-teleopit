@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 from pathlib import Path
 
 from lerobot_teleopit.server.policy_server import serve_policy, validate_server_options
@@ -32,6 +33,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="disable ACT temporal chunk aggregation for diagnosis",
     )
     parser.add_argument(
+        "--groot-rtc-execution-horizon",
+        type=int,
+        help="enable GR00T N1.7 inference-time RTC with this overlap horizon",
+    )
+    parser.add_argument(
+        "--groot-rtc-ramp-rate",
+        type=float,
+        help="override the GR00T RTC overlap ramp rate (checkpoint default: 6.0)",
+    )
+    parser.add_argument(
         "--record-dir",
         type=Path,
         help="record exact policy requests and final action chunks under this directory",
@@ -54,6 +65,23 @@ def validate_backend_args(
         )
     except ValueError as exc:
         parser.error(str(exc))
+    if args.backend != "lerobot" and (
+        args.groot_rtc_execution_horizon is not None
+        or args.groot_rtc_ramp_rate is not None
+    ):
+        parser.error("GR00T RTC options require --backend lerobot")
+    if (
+        args.groot_rtc_execution_horizon is not None
+        and args.groot_rtc_execution_horizon <= 0
+    ):
+        parser.error("--groot-rtc-execution-horizon must be a positive integer")
+    if args.groot_rtc_ramp_rate is not None:
+        if args.groot_rtc_execution_horizon is None:
+            parser.error(
+                "--groot-rtc-ramp-rate requires --groot-rtc-execution-horizon"
+            )
+        if not math.isfinite(args.groot_rtc_ramp_rate) or args.groot_rtc_ramp_rate <= 0.0:
+            parser.error("--groot-rtc-ramp-rate must be finite and > 0")
 
 
 def main() -> None:
@@ -79,6 +107,8 @@ def main() -> None:
             if args.no_act_temporal_ensemble
             else args.act_temporal_ensemble_coeff
         ),
+        groot_rtc_execution_horizon=args.groot_rtc_execution_horizon,
+        groot_rtc_ramp_rate=args.groot_rtc_ramp_rate,
         record_dir=args.record_dir,
     )
 

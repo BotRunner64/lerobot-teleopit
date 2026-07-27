@@ -170,7 +170,25 @@ def test_server_cli_uses_one_lerobot_backend() -> None:
     assert str(args.checkpoint) == "model"
     assert args.act_temporal_ensemble_coeff == pytest.approx(0.01)
     assert not args.no_act_temporal_ensemble
+    assert args.groot_rtc_execution_horizon is None
+    assert args.groot_rtc_ramp_rate is None
     validate_backend_args(parser, args)
+
+    rtc = parser.parse_args(
+        [
+            "--backend",
+            "lerobot",
+            "--checkpoint",
+            "model",
+            "--groot-rtc-execution-horizon",
+            "8",
+            "--groot-rtc-ramp-rate",
+            "6.0",
+        ]
+    )
+    validate_backend_args(parser, rtc)
+    assert rtc.groot_rtc_execution_horizon == 8
+    assert rtc.groot_rtc_ramp_rate == pytest.approx(6.0)
 
     disabled_ensemble = parser.parse_args(
         [
@@ -185,6 +203,27 @@ def test_server_cli_uses_one_lerobot_backend() -> None:
 
     with pytest.raises(SystemExit):
         parser.parse_args(["--execution-horizon", "15"])
+
+    with pytest.raises(SystemExit):
+        validate_backend_args(
+            parser,
+            parser.parse_args(["--groot-rtc-execution-horizon", "8"]),
+        )
+
+    with pytest.raises(SystemExit):
+        validate_backend_args(
+            parser,
+            parser.parse_args(
+                [
+                    "--backend",
+                    "lerobot",
+                    "--checkpoint",
+                    "model",
+                    "--groot-rtc-ramp-rate",
+                    "6.0",
+                ]
+            ),
+        )
 
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--backend", "act"])

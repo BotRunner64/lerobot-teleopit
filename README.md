@@ -113,6 +113,16 @@ aggregation；默认系数是 `0.01`，仅在对照诊断时使用
 `--no-act-temporal-ensemble`。设计和时间对齐语义见
 [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)。
 
+GR00T N1.7 可为 absolute-action checkpoint 显式启用 inference-time RTC：
+
+```bash
+--groot-rtc-execution-horizon 8
+```
+
+RTC 缓存模型空间 chunk，并使用同一个板载时间戳契约对齐 overlap，无需修改 Teleopit
+协议。启用条件、延迟估计以及 `replan_steps`/`execution_horizon` 调参见
+[`docs/groot-rtc.md`](docs/groot-rtc.md)。
+
 现场问题需要保留服务输入输出时，可增加：
 
 ```bash

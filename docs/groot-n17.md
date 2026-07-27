@@ -78,3 +78,19 @@ python scripts/run_policy_server.py \
 `valid_action_horizon` 的最小值作为有效预测 horizon。GR00T 输出的 hand closure
 不在主机端裁剪；任何超出 canonical `[0, 1]` 的值都会被拒绝，以免隐藏 embodiment
 或 normalization 错误。
+
+GR00T N1.7 的 inference-time RTC 可显式启用，无需重新训练或修改板载协议：
+
+```bash
+python scripts/run_policy_server.py \
+  --backend lerobot \
+  --checkpoint /path/to/pretrained_model \
+  --device cuda \
+  --groot-rtc-execution-horizon 8
+```
+
+RTC 当前要求 checkpoint 使用 `use_relative_actions=false`；统一训练 profile 已显式固定
+该值。主机会缓存 postprocessor 前的模型空间 chunk，通过请求携带的板载单调时间戳截取
+未执行 overlap，并用最近成功推理延迟估计 `inference_delay`。缓存随 session reset
+清空。原理、限制以及 `replan_steps`/`execution_horizon` 调参方法见
+[`groot-rtc.md`](groot-rtc.md)。

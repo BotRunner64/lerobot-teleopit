@@ -112,6 +112,7 @@ def test_groot_resolves_short_command_to_n17_defaults(tmp_path: Path) -> None:
     assert "--policy.type=groot" in command
     assert "--policy.base_model_path=nvidia/GR00T-N1.7-3B" in command
     assert "--policy.embodiment_tag=new_embodiment" in command
+    assert "--policy.use_relative_actions=false" in command
     assert "--policy.use_bf16=true" in command
     assert "--policy.optimizer_lr=0.0001" in command
     assert "--policy.optimizer_weight_decay=0.00001" in command

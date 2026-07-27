@@ -22,5 +22,7 @@ dependency.
 
 - Temporal ACT chunk aggregation:
   [`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)
+- GR00T N1.7 inference-time RTC:
+  [`docs/groot-rtc.md`](docs/groot-rtc.md)
 - Unified ACT/GR00T training entry point:
   [`docs/training-entrypoint.md`](docs/training-entrypoint.md)

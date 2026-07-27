@@ -24,6 +24,7 @@ def _config() -> SimpleNamespace:
         max_state_dim=132,
         max_action_dim=132,
         base_model_path="nvidia/GR00T-N1.7-3B",
+        use_relative_actions=False,
         input_features={"observation.images.d435i_rgb": visual},
     )
 
@@ -274,6 +275,105 @@ def test_shared_runtime_clamps_groot_horizon_to_processor_limit(
     assert config.n_action_steps == 16
     assert runtime.describe().max_action_horizon == 16
     assert chunk.actions.shape == (16, 50)
+
+
+def test_shared_runtime_supplies_timestamp_aligned_groot_rtc_prefix(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    torch = pytest.importorskip("torch")
+    config = _config()
+    config.device = "cpu"
+    config.use_amp = False
+    config.rtc_ramp_rate = None
+    manifest = _manifest()
+    manifest.policy_type = "groot"
+    manifest.checkpoint_id = "groot-test"
+    calls: list[dict[str, object]] = []
+    reset_count = 0
+
+    class FakePolicy:
+        def reset(self) -> None:
+            nonlocal reset_count
+            reset_count += 1
+
+        def predict_action_chunk(self, batch, **kwargs):
+            del batch
+            calls.append(kwargs)
+            actions = torch.zeros((1, 40, 50), dtype=torch.float32)
+            actions[0, :, 7] = torch.arange(40, dtype=torch.float32) / 100.0
+            actions[:, :, 3] = 1.0
+            actions[:, :, 36:48] = 0.5
+            return actions
+
+    class FakePolicyClass:
+        @classmethod
+        def from_pretrained(cls, checkpoint, **kwargs):
+            del checkpoint
+            assert kwargs["config"].rtc_config.execution_horizon == 4
+            assert kwargs["config"].rtc_ramp_rate == pytest.approx(5.0)
+            return FakePolicy()
+
+    def make_processors(**kwargs):
+        del kwargs
+        return _FakeGrootPreprocessor(), (lambda actions: actions)
+
+    clock = iter((10.0, 10.09, 20.0, 20.09, 30.0, 30.09))
+    monkeypatch.setattr(runtime_module.time, "perf_counter", lambda: next(clock))
+    monkeypatch.setattr(runtime_module.PolicyManifest, "load", lambda checkpoint: manifest)
+    monkeypatch.setattr(
+        runtime_module,
+        "_load_runtime_config",
+        lambda checkpoint, device: (torch, config, FakePolicyClass, make_processors),
+    )
+
+    runtime = LeRobotPolicy(
+        tmp_path / "checkpoint",
+        device="cpu",
+        groot_rtc_execution_horizon=4,
+        groot_rtc_ramp_rate=5.0,
+    )
+    runtime.get_action(_observation(tmp_path, timestamp=1_000_000_000))
+    runtime.get_action(_observation(tmp_path, timestamp=1_100_000_000))
+
+    assert calls[0] == {}
+    assert calls[1]["inference_delay"] == 3
+    prefix = calls[1]["prev_chunk_left_over"]
+    assert isinstance(prefix, torch.Tensor)
+    assert tuple(prefix.shape) == (1, 4, 50)
+    torch.testing.assert_close(
+        prefix[0, :, 7],
+        torch.tensor([0.03, 0.04, 0.05, 0.06]),
+    )
+
+    runtime.reset("session", "pick up the cup")
+    runtime.get_action(_observation(tmp_path, timestamp=2_000_000_000))
+    assert calls[2] == {}
+    assert reset_count == 1
+
+
+def test_shared_runtime_rejects_rtc_for_relative_groot(tmp_path, monkeypatch) -> None:
+    torch = pytest.importorskip("torch")
+    config = _config()
+    config.type = "groot"
+    config.use_relative_actions = True
+    manifest = _manifest()
+    manifest.policy_type = "groot"
+    manifest.checkpoint_id = "groot-test"
+
+    monkeypatch.setattr(runtime_module.PolicyManifest, "load", lambda checkpoint: manifest)
+    monkeypatch.setattr(
+        runtime_module,
+        "_load_runtime_config",
+        lambda checkpoint, device: (torch, config, object, object),
+    )
+
+    with pytest.raises(ValueError, match="requires use_relative_actions=false"):
+        LeRobotPolicy(
+            tmp_path / "checkpoint",
+            device="cpu",
+            groot_rtc_execution_horizon=4,
+        )
 
 
 def test_shared_runtime_act_returns_full_trained_chunk_without_overriding_action_steps(
