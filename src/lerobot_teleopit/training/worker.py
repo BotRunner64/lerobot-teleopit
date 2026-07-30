@@ -58,6 +58,12 @@ def run_training_worker(
         raise ValueError("--teleopit-micro-batch-size must be positive")
     if gradient_accumulation_steps <= 0:
         raise ValueError("--teleopit-gradient-accumulation-steps must be positive")
+
+    # Install the action representation on the real LeRobot pipeline before
+    # gradient accumulation wraps that pipeline in MicrobatchingPreprocessor.
+    from lerobot_teleopit.training.chunk_relative import install_chunk_relative_training
+
+    install_chunk_relative_training(lerobot_train)
     if gradient_accumulation_steps > 1:
         from lerobot_teleopit.training.gradient_accumulation import (
             install_gradient_accumulation,

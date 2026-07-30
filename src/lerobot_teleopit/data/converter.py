@@ -20,12 +20,19 @@ import numpy as np
 
 from lerobot_teleopit.data.action_codec import (
     EpisodeAnchor,
+    build_policy_states,
     decode_canonical_actions,
     encode_canonical_actions,
-    localize_episode,
+    localize_reference_actions,
     quaternion_angular_error,
 )
-from lerobot_teleopit.data.source_schema import IMAGE_KEY, SourceDataset, SourceEpisode
+from lerobot_teleopit.data.source_schema import (
+    HAND_STATE_KEY,
+    IMAGE_KEY,
+    NECK_STATE_KEY,
+    SourceDataset,
+    SourceEpisode,
+)
 from lerobot_teleopit.hand_calibration import HandCalibration
 
 LOGGER = logging.getLogger(__name__)
@@ -37,7 +44,7 @@ ROUND_TRIP_QUATERNION_RAD_ATOL = 1e-5
 @dataclass(frozen=True)
 class PreparedEpisode:
     source: SourceEpisode
-    localized_state: np.ndarray
+    policy_state: np.ndarray
     canonical_action: np.ndarray
     anchor: EpisodeAnchor
     mode_counts: dict[str, int]
@@ -104,7 +111,7 @@ def convert_dataset(
                 dataset.add_frame(
                     {
                         IMAGE_KEY: image,
-                        "observation.state": episode.localized_state[frame_index],
+                        "observation.state": episode.policy_state[frame_index],
                         "action": episode.canonical_action[frame_index],
                         "task": episode.source.task,
                     }
@@ -163,6 +170,8 @@ def _prepare_episode(
         "frame_index": (np.dtype("int64"), (episode.frames,)),
         "timestamp": (np.dtype("float64"), (episode.frames,)),
         "observation.state": (np.dtype("float32"), (episode.frames, 68)),
+        HAND_STATE_KEY: (np.dtype("float32"), (episode.frames, 12)),
+        NECK_STATE_KEY: (np.dtype("float32"), (episode.frames, 2)),
         "observation.mode": (np.dtype("int8"), (episode.frames,)),
         "action": (np.dtype("float32"), (episode.frames, 36)),
         "action.hand": (np.dtype("float32"), (episode.frames, 12)),
@@ -199,11 +208,12 @@ def _prepare_episode(
     mode_counts = {str(int(mode)): int(count) for mode, count in zip(modes, counts, strict=True)}
 
     _validate_source_quaternion_norms(arrays["action"][:, 3:7], "action", episode)
-    _validate_source_quaternion_norms(
-        arrays["observation.state"][:, 58:62], "observation.state", episode
-    )
-    local_body, local_state, anchor = localize_episode(
-        arrays["action"], arrays["observation.state"]
+    local_body, anchor = localize_reference_actions(arrays["action"])
+    policy_state = build_policy_states(
+        arrays["observation.state"],
+        arrays[HAND_STATE_KEY],
+        arrays[NECK_STATE_KEY],
+        hand_calibration,
     )
     canonical = encode_canonical_actions(
         local_body,
@@ -222,7 +232,7 @@ def _prepare_episode(
     )
     return PreparedEpisode(
         source=episode,
-        localized_state=local_state,
+        policy_state=policy_state,
         canonical_action=canonical,
         anchor=anchor,
         mode_counts=mode_counts,
@@ -327,13 +337,14 @@ def _lerobot_types() -> tuple[type[Any], type[Any], type[Any]]:
 
 
 def _lerobot_features(schema: dict[str, Any]) -> dict[str, dict[str, object]]:
-    state_names = list(schema["features"]["observation.state"]["names"])
-    state_names[58:62] = [
-        "base_quat.local_w",
-        "base_quat.local_x",
-        "base_quat.local_y",
-        "base_quat.local_z",
+    body_state_names = list(schema["features"]["observation.state"]["names"])[:29]
+    hand_state_names = [
+        f"{name}.closure" for name in schema["features"][HAND_STATE_KEY]["names"]
     ]
+    neck_state_names = [
+        f"neck.{name}" for name in schema["features"][NECK_STATE_KEY]["names"]
+    ]
+    state_names = body_state_names + hand_state_names + neck_state_names
     body_names = list(schema["features"]["action"]["names"])
     body_names[:7] = [
         "root_pos.local_x",
@@ -346,7 +357,7 @@ def _lerobot_features(schema: dict[str, Any]) -> dict[str, dict[str, object]]:
     ]
     hand_names = [f"{name}.closure" for name in schema["features"]["action.hand"]["names"]]
     action_names = body_names + hand_names + ["neck.yaw_deg", "neck.pitch_deg"]
-    if len(state_names) != 68 or len(action_names) != 50:
+    if len(state_names) != 43 or len(action_names) != 50:
         raise ValueError("Source feature names do not match the canonical dimensions")
     return {
         IMAGE_KEY: {
@@ -356,7 +367,7 @@ def _lerobot_features(schema: dict[str, Any]) -> dict[str, dict[str, object]]:
         },
         "observation.state": {
             "dtype": "float32",
-            "shape": (68,),
+            "shape": (43,),
             "names": state_names,
         },
         "action": {"dtype": "float32", "shape": (50,), "names": action_names},

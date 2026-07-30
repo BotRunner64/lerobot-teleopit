@@ -10,8 +10,17 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
-from lerobot_teleopit.data.action_codec import validate_canonical_actions
-from lerobot_teleopit.policy.base import ACTION_DIM, OBSERVATION_DIM, Observation, PolicyError
+from lerobot_teleopit.data.action_codec import (
+    MODEL_HAND_ACTION,
+    model_actions_to_reference_actions,
+    validate_model_actions,
+)
+from lerobot_teleopit.policy.base import (
+    MODEL_ACTION_DIM,
+    OBSERVATION_DIM,
+    Observation,
+    PolicyError,
+)
 
 if TYPE_CHECKING:
     from lerobot_teleopit.policy.manifest import PolicyManifest
@@ -109,16 +118,8 @@ def build_standard_batch(
         raise PolicyError(
             f"Policy observation.state must be finite float32[{OBSERVATION_DIM}], got {state.shape}"
         )
-    quaternion_norm = float(np.linalg.norm(state[58:62]))
-    if abs(quaternion_norm - 1.0) > 1e-3:
-        raise PolicyError(
-            f"Policy observation base quaternion norm must be near 1, got {quaternion_norm:.6g}"
-        )
-    # q and -q encode the same rotation, but the learned policy normalizes their
-    # components as ordinary scalars. Match the w-positive convention used by
-    # the training observation states before passing the state to LeRobot.
-    if state[58] < 0.0:
-        state[58:62] *= -1.0
+    if np.any(state[29:41] < 0.0) or np.any(state[29:41] > 1.0):
+        raise PolicyError("Policy dexterous-hand state must be closure values within [0, 1]")
     batch: dict[str, object] = {
         image_key: torch.from_numpy(image).permute(2, 0, 1).contiguous().float() / 255.0,
         STATE_KEY: torch.from_numpy(state),
@@ -146,7 +147,7 @@ def unwrap_action_chunk(
     horizon: int,
 ) -> np.ndarray:
     actions = np.asarray(values)
-    expected = (1, horizon, ACTION_DIM)
+    expected = (1, horizon, MODEL_ACTION_DIM)
     if actions.shape != expected:
         raise PolicyError(f"{policy_type} output shape {actions.shape} != {expected}")
     if not np.issubdtype(actions.dtype, np.number) or not np.all(np.isfinite(actions)):
@@ -154,24 +155,30 @@ def unwrap_action_chunk(
     return np.ascontiguousarray(actions[0], dtype=np.float32)
 
 
-def project_canonical_actions(
+def reconstruct_canonical_actions(
     values: object,
     *,
     policy_type: str,
     clip_hands: bool,
+    observation: Observation,
 ) -> np.ndarray:
     actions = np.asarray(values)
-    if actions.ndim != 2 or actions.shape[1] != ACTION_DIM:
+    if actions.ndim != 2 or actions.shape[1] != MODEL_ACTION_DIM:
         raise ValueError(
-            f"{policy_type} canonical projection expects [T, {ACTION_DIM}], "
+            f"{policy_type} model-action projection expects [T, {MODEL_ACTION_DIM}], "
             f"got {actions.shape}"
         )
     if not np.issubdtype(actions.dtype, np.number) or not np.all(np.isfinite(actions)):
         raise ValueError(f"{policy_type} output contains non-finite or non-numeric values")
     projected = np.asarray(actions, dtype=np.float32).copy()
     if clip_hands:
-        projected[:, 36:48] = np.clip(projected[:, 36:48], 0.0, 1.0)
-    return validate_canonical_actions(projected)
+        projected[:, MODEL_HAND_ACTION] = np.clip(projected[:, MODEL_HAND_ACTION], 0.0, 1.0)
+    model_actions = validate_model_actions(projected)
+    return model_actions_to_reference_actions(
+        model_actions,
+        observation.source_reference_root_pose,
+        enforce_source_identity=True,
+    )
 
 
 def processor_step_names(root: Path, filename: str) -> list[str]:

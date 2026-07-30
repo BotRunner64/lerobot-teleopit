@@ -7,10 +7,12 @@ from typing import Protocol
 
 import numpy as np
 
-OBSERVATION_SCHEMA = "teleopit-g1-state"
-OBSERVATION_DIM = 68
+OBSERVATION_SCHEMA = "teleopit-g1-joint-pos-dex-neck-state"
+OBSERVATION_DIM = 43
 ACTION_SCHEMA = "teleopit-g1-reference"
 ACTION_DIM = 50
+MODEL_ACTION_DIM = 52
+ROOT_POSE_REPRESENTATION = "source-reference-delta-se3-rot6d-v1"
 DATASET_FPS = 30
 MAX_ACTION_HORIZON = 50
 
@@ -49,6 +51,7 @@ class Observation:
     task: str
     jpeg_image: bytes
     state: np.ndarray
+    source_reference_root_pose: np.ndarray
 
 
 @dataclass(frozen=True)

@@ -11,11 +11,16 @@ from lerobot_teleopit.policy.adapter import (
     PolicyAdapter,
     build_standard_batch,
     processor_step_names,
-    project_canonical_actions,
+    reconstruct_canonical_actions,
     unwrap_action_chunk,
     visual_feature_key,
 )
-from lerobot_teleopit.policy.base import ACTION_DIM, OBSERVATION_DIM, Observation, PolicyError
+from lerobot_teleopit.policy.base import (
+    MODEL_ACTION_DIM,
+    OBSERVATION_DIM,
+    Observation,
+    PolicyError,
+)
 
 
 class GrootAdapter(PolicyAdapter):
@@ -28,7 +33,7 @@ class GrootAdapter(PolicyAdapter):
         if "n1.5" in base_model or "n1_5" in base_model:
             raise ValueError("GR00T N1.5 checkpoints are not supported; use GR00T N1.7")
         cls._validate_dimension(config, "max_state_dim", OBSERVATION_DIM)
-        cls._validate_dimension(config, "max_action_dim", ACTION_DIM)
+        cls._validate_dimension(config, "max_action_dim", MODEL_ACTION_DIM)
         chunk_size = config.get("chunk_size")
         n_action_steps = config.get("n_action_steps")
         if (
@@ -51,7 +56,11 @@ class GrootAdapter(PolicyAdapter):
             )
         pre_steps = processor_step_names(root, "policy_preprocessor.json")
         post_steps = processor_step_names(root, "policy_postprocessor.json")
-        required_pre = {"groot_n1_7_pack_inputs_v1", "groot_n1_7_vlm_encode_v1"}
+        required_pre = {
+            "teleopit_source_relative_root_rot6d_v1",
+            "groot_n1_7_pack_inputs_v1",
+            "groot_n1_7_vlm_encode_v1",
+        }
         if not required_pre.issubset(pre_steps):
             missing = sorted(required_pre - set(pre_steps))
             raise ValueError(f"GR00T N1.7 preprocessor is missing steps {missing}")
@@ -83,8 +92,8 @@ class GrootAdapter(PolicyAdapter):
             )
         if self.config.max_state_dim < OBSERVATION_DIM:
             raise ValueError(f"GR00T max_state_dim must be at least {OBSERVATION_DIM}")
-        if self.config.max_action_dim < ACTION_DIM:
-            raise ValueError(f"GR00T max_action_dim must be at least {ACTION_DIM}")
+        if self.config.max_action_dim < MODEL_ACTION_DIM:
+            raise ValueError(f"GR00T max_action_dim must be at least {MODEL_ACTION_DIM}")
         visual_feature_key(self.config)
         from lerobot.policies.groot.configuration_groot import (
             GROOT_N1_5,
@@ -103,17 +112,17 @@ class GrootAdapter(PolicyAdapter):
         )
 
     def adapt_actions(self, values: object, observation: Observation) -> np.ndarray:
-        del observation
         actions = unwrap_action_chunk(
             values,
             policy_type=self.policy_type,
             horizon=self.config.n_action_steps,
         )
         try:
-            return project_canonical_actions(
+            return reconstruct_canonical_actions(
                 actions,
                 policy_type=self.policy_type,
                 clip_hands=False,
+                observation=observation,
             )
         except ValueError as exc:
             raise PolicyError(f"GR00T produced an invalid canonical action chunk: {exc}") from exc

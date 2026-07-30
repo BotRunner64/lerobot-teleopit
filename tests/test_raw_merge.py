@@ -14,7 +14,7 @@ from lerobot_teleopit.data.source_schema import IMAGE_KEY, SourceDataset
 def _source_schema() -> dict[str, object]:
     return {
         "format": "teleopit_hdf5",
-        "version": 3,
+        "version": 4,
         "fps": 30,
         "robot_type": "unitree_g1_29dof",
         "hand_type": "linkerhand_o6",
@@ -32,6 +32,21 @@ def _source_schema() -> dict[str, object]:
                     "base_ang_vel": [62, 65],
                     "projected_gravity": [65, 68],
                 },
+            },
+            "observation.state.hand": {
+                "dtype": "float32",
+                "shape": [12],
+                "names": [f"hand_{index}" for index in range(12)],
+                "groups": {
+                    "left_hand_state": [0, 6],
+                    "right_hand_state": [6, 12],
+                },
+            },
+            "observation.state.neck": {
+                "dtype": "float32",
+                "shape": [2],
+                "names": ["yaw_deg", "pitch_deg"],
+                "units": "degrees",
             },
             "observation.mode": {"dtype": "int8", "shape": []},
             "action": {

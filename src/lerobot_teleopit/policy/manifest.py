@@ -14,8 +14,10 @@ from lerobot_teleopit.policy.base import (
     ACTION_SCHEMA,
     DATASET_FPS,
     MAX_ACTION_HORIZON,
+    MODEL_ACTION_DIM,
     OBSERVATION_DIM,
     OBSERVATION_SCHEMA,
+    ROOT_POSE_REPRESENTATION,
 )
 
 MANIFEST_FILENAME = "policy_manifest.json"
@@ -31,6 +33,7 @@ MANIFEST_FIELDS = {
     "observation_dim",
     "action_schema",
     "action_dim",
+    "root_pose_representation",
     "dataset_repo_id",
     "dataset_fps",
     "chunk_size",
@@ -53,6 +56,7 @@ class PolicyManifest:
     observation_dim: int = OBSERVATION_DIM
     action_schema: str = ACTION_SCHEMA
     action_dim: int = ACTION_DIM
+    root_pose_representation: str = ROOT_POSE_REPRESENTATION
     dataset_fps: int = DATASET_FPS
 
     @classmethod
@@ -77,6 +81,9 @@ class PolicyManifest:
             observation_dim=_integer(document["observation_dim"], "observation_dim"),
             action_schema=_string(document["action_schema"], "action_schema"),
             action_dim=_integer(document["action_dim"], "action_dim"),
+            root_pose_representation=_string(
+                document["root_pose_representation"], "root_pose_representation"
+            ),
             dataset_repo_id=_string(document["dataset_repo_id"], "dataset_repo_id"),
             dataset_fps=_integer(document["dataset_fps"], "dataset_fps"),
             chunk_size=_integer(document["chunk_size"], "chunk_size"),
@@ -116,6 +123,7 @@ class PolicyManifest:
             "observation_dim": OBSERVATION_DIM,
             "action_schema": ACTION_SCHEMA,
             "action_dim": ACTION_DIM,
+            "root_pose_representation": ROOT_POSE_REPRESENTATION,
             "dataset_fps": DATASET_FPS,
             "policy_type": _string(config.get("type"), "config.type"),
             "lerobot_version": _installed_lerobot_version(),
@@ -159,6 +167,7 @@ class PolicyManifest:
             "observation_dim": self.observation_dim,
             "action_schema": self.action_schema,
             "action_dim": self.action_dim,
+            "root_pose_representation": self.root_pose_representation,
             "dataset_repo_id": self.dataset_repo_id,
             "dataset_fps": self.dataset_fps,
             "chunk_size": self.chunk_size,
@@ -179,11 +188,13 @@ def _validate_checkpoint_files(root: Path) -> dict[str, Any]:
     input_features = config.get("input_features")
     expected_inputs = {
         "observation.images.d435i_rgb": {"type": "VISUAL", "shape": [3, 480, 640]},
-        "observation.state": {"type": "STATE", "shape": [68]},
+        "observation.state": {"type": "STATE", "shape": [OBSERVATION_DIM]},
     }
     if input_features != expected_inputs:
         raise ValueError(f"Checkpoint input_features do not match {OBSERVATION_SCHEMA}")
-    if config.get("output_features") != {"action": {"type": "ACTION", "shape": [50]}}:
+    if config.get("output_features") != {
+        "action": {"type": "ACTION", "shape": [MODEL_ACTION_DIM]}
+    }:
         raise ValueError(f"Checkpoint output_features do not match {ACTION_SCHEMA}")
     adapter_class.validate_checkpoint(root, config)
     return config

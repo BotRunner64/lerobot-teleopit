@@ -38,7 +38,7 @@ def _write_video(
 def _write_source(root: Path, frames: int = 2) -> None:
     schema = {
         "format": "teleopit_hdf5",
-        "version": 3,
+        "version": 4,
         "fps": 30,
         "robot_type": "unitree_g1_29dof",
         "hand_type": "linkerhand_o6",
@@ -57,6 +57,21 @@ def _write_source(root: Path, frames: int = 2) -> None:
                     "base_ang_vel": [62, 65],
                     "projected_gravity": [65, 68],
                 },
+            },
+            "observation.state.hand": {
+                "dtype": "float32",
+                "shape": [12],
+                "names": [f"hand_{index}" for index in range(12)],
+                "groups": {
+                    "left_hand_state": [0, 6],
+                    "right_hand_state": [6, 12],
+                },
+            },
+            "observation.state.neck": {
+                "dtype": "float32",
+                "shape": [2],
+                "names": ["yaw_deg", "pitch_deg"],
+                "units": "degrees",
             },
             "observation.mode": {"dtype": "int8", "shape": []},
             "action": {
@@ -97,12 +112,16 @@ def _write_source(root: Path, frames: int = 2) -> None:
     state = np.zeros((frames, 68), dtype=np.float32)
     state[:, 58] = 1.0
     state[:, 67] = -1.0
+    hand_state = np.full((frames, 12), 250.0, dtype=np.float32)
+    neck_state = np.tile(np.array([5.0, 10.0], dtype=np.float32), (frames, 1))
     hand = np.full((frames, 12), 250.0, dtype=np.float32)
     neck = np.zeros((frames, 2), dtype=np.float32)
     with h5py.File(data_path, "w") as handle:
         handle.create_dataset("frame_index", data=np.arange(frames, dtype=np.int64))
         handle.create_dataset("timestamp", data=np.arange(frames, dtype=np.float64) / 30.0)
         handle.create_dataset("observation.state", data=state)
+        handle.create_dataset("observation.state.hand", data=hand_state)
+        handle.create_dataset("observation.state.neck", data=neck_state)
         handle.create_dataset("observation.mode", data=np.ones(frames, dtype=np.int8))
         handle.create_dataset("action", data=body)
         handle.create_dataset("action.hand", data=hand)
@@ -119,7 +138,7 @@ def _write_source(root: Path, frames: int = 2) -> None:
     (root / "episodes.jsonl").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
 
 
-def test_direct_v3_conversion_and_reload(tmp_path: Path, monkeypatch) -> None:
+def test_direct_v4_conversion_and_reload(tmp_path: Path, monkeypatch) -> None:
     source = tmp_path / "source"
     output = tmp_path / "output"
     _write_source(source)
@@ -162,6 +181,9 @@ def test_direct_v3_conversion_and_reload(tmp_path: Path, monkeypatch) -> None:
     assert len(dataset) == 2
     assert dataset.num_episodes == 1
     assert tuple(dataset[0][IMAGE_KEY].shape) == (3, 480, 640)
+    assert tuple(dataset[0]["observation.state"].shape) == (43,)
+    np.testing.assert_allclose(dataset[0]["observation.state"][29:41], 0.0)
+    np.testing.assert_allclose(dataset[0]["observation.state"][41:43], [5.0, 10.0])
 
 
 def test_conversion_rejects_video_frame_count_mismatch(

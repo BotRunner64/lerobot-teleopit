@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Any
 
 IMAGE_KEY = "observation.images.d435i_rgb"
+HAND_STATE_KEY = "observation.state.hand"
+NECK_STATE_KEY = "observation.state.neck"
 EXPECTED_SOURCE = {
     "format": "teleopit_hdf5",
-    "version": 3,
+    "version": 4,
     "fps": 30,
     "robot_type": "unitree_g1_29dof",
     "hand_type": "linkerhand_o6",
@@ -20,6 +22,8 @@ REQUIRED_FEATURES = {
     "frame_index": ("int64", []),
     "timestamp": ("float64", []),
     "observation.state": ("float32", [68]),
+    HAND_STATE_KEY: ("float32", [12]),
+    NECK_STATE_KEY: ("float32", [2]),
     "observation.mode": ("int8", []),
     "action": ("float32", [36]),
     "action.hand": ("float32", [12]),
@@ -126,6 +130,19 @@ def _validate_schema(schema: dict[str, Any]) -> None:
         "reference_joint_pos": [7, 36],
     }:
         raise ValueError("Source action groups do not match the 36D G1 reference layout")
+    hand_state = features[HAND_STATE_KEY]
+    if hand_state.get("groups") != {
+        "left_hand_state": [0, 6],
+        "right_hand_state": [6, 12],
+    }:
+        raise ValueError("Source hand-state groups do not match the LinkerHand O6 layout")
+    if not isinstance(hand_state.get("names"), list) or len(hand_state["names"]) != 12:
+        raise ValueError("Source observation.state.hand must define 12 names")
+    neck_state = features[NECK_STATE_KEY]
+    if neck_state.get("names") != ["yaw_deg", "pitch_deg"]:
+        raise ValueError("Source observation.state.neck names must be ['yaw_deg', 'pitch_deg']")
+    if neck_state.get("units") != "degrees":
+        raise ValueError("Source observation.state.neck units must be physical degrees")
     if features["action.neck"].get("names") != ["yaw_deg", "pitch_deg"]:
         raise ValueError("Source action.neck names must be ['yaw_deg', 'pitch_deg']")
     if features["action.neck"].get("units") != "degrees":

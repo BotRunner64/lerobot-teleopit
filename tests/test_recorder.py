@@ -31,9 +31,19 @@ def _reply(service: PolicyService, endpoint: str, data: dict[str, object]) -> di
     )
 
 
-def _observation(sequence_id: int) -> tuple[dict[str, object], np.ndarray, bytes]:
-    state = np.linspace(-0.2, 0.2, 68, dtype=np.float32)
-    state[58:62] = [1.0, 0.0, 0.0, 0.0]
+def _observation(
+    sequence_id: int,
+) -> tuple[dict[str, object], np.ndarray, np.ndarray, bytes]:
+    body_joint_positions = np.linspace(-0.2, 0.2, 29, dtype=np.float32)
+    dex_state = np.full(12, 250.0, dtype=np.float32)
+    neck_state = np.array([10.0, 20.0], dtype=np.float32)
+    state = np.concatenate(
+        (body_joint_positions, np.zeros(12, dtype=np.float32), neck_state)
+    )
+    source_reference_root_pose = np.array(
+        [1.0, 2.0, 0.78, 1.0, 0.0, 0.0, 0.0],
+        dtype=np.float32,
+    )
     jpeg = b"\xff\xd8diagnostic-frame\xff\xd9"
     return (
         {
@@ -43,9 +53,15 @@ def _observation(sequence_id: int) -> tuple[dict[str, object], np.ndarray, bytes
             "task": "raise hand",
             "image_encoding": "jpeg",
             "image": jpeg,
-            "state": encode_float32_array(state),
+            "body_joint_positions": encode_float32_array(body_joint_positions),
+            "dex_state": encode_float32_array(dex_state),
+            "neck_state": encode_float32_array(neck_state),
+            "source_reference_root_pose": encode_float32_array(
+                source_reference_root_pose
+            ),
         },
         state,
+        source_reference_root_pose,
         jpeg,
     )
 
@@ -69,7 +85,7 @@ def test_recorder_saves_exact_inputs_final_response_and_errors(tmp_path) -> None
         {"session_id": "session/with unsafe chars", "task": "raise hand"},
     )
     assert reset["ok"] is True
-    observation, expected_state, expected_jpeg = _observation(4)
+    observation, expected_state, expected_anchor, expected_jpeg = _observation(4)
     response = _reply(service, "get_action", observation)
     assert response["ok"] is True
     response_data = response["data"]
@@ -80,7 +96,7 @@ def test_recorder_saves_exact_inputs_final_response_and_errors(tmp_path) -> None
         expected_shape=(2, 50),
     )
 
-    failed_observation, _, _ = _observation(5)
+    failed_observation, _, _, _ = _observation(5)
     failure = _reply(service, "get_action", failed_observation)
     assert failure["ok"] is False
     assert failure["error"]["code"] == "policy_error"  # type: ignore[index]
@@ -127,6 +143,9 @@ def test_recorder_saves_exact_inputs_final_response_and_errors(tmp_path) -> None
     with np.load(run_dir / action_event["request_file"], allow_pickle=False) as record:
         np.testing.assert_array_equal(record["jpeg_image"], np.frombuffer(expected_jpeg, np.uint8))
         np.testing.assert_array_equal(record["state"], expected_state)
+        np.testing.assert_array_equal(
+            record["source_reference_root_pose"], expected_anchor
+        )
         np.testing.assert_array_equal(record["actions"], response_actions)
         assert int(record["sequence_id"]) == 4
         assert int(record["source_onboard_monotonic_timestamp_ns"]) == 987_654_325

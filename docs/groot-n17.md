@@ -14,16 +14,24 @@ uv sync --extra dataset --extra train --extra groot --extra dev
 
 ## Teleopit mapping
 
-数据集和网络契约保持不变：
+模型与网络边界为：
 
 ```text
-observation: JPEG + float32[68] + task
+observation: JPEG + float32[43] canonical state + task
+anchor:      float32[7] source reference root pose（仅用于主机端重建）
 response:    float32[T, 50], 1 <= T <= 40, 30 Hz
 ```
 
-N1.7 processor 将 68D state 和 50D action padding 到模型的 132D 上限，并使用
-`embodiment_tag=new_embodiment` 读取 Teleopit 数据集统计。adapter 把每次请求中的
-`task` 交给官方 processor。
+43D state 是 29D body joint positions、12D dex measured closure 和 2D neck measured
+yaw/pitch。N1.7 processor 将 43D state 和 52D model action padding 到模型的 132D
+上限，并使用 `embodiment_tag=new_embodiment` 读取 Teleopit 数据集统计。adapter 把每次
+请求中的 `task` 交给官方 processor。
+
+训练前置 processor 会把 chunk 内 root pose 统一表示为相对第 0 帧的 SE(3) delta；
+其中旋转使用 rotation matrix 前两列组成的 6D 表示。GR00T 预测后，adapter 将其还原为
+quaternion，并使用请求中的 source reference root pose 重建 session-local reference
+pose，最终响应仍是 50D。`use_relative_actions=false` 仍用于关闭 GR00T 自带的逐步
+joint-relative 机制，它不关闭 Teleopit 的 chunk-source root 表示。
 
 checkpoint 必须包含：
 
@@ -45,7 +53,7 @@ GR00T 使用统一训练入口：
 ```bash
 python scripts/train_policy.py \
   --policy groot \
-  --dataset-root data/lerobot/teleopit_v3 \
+  --dataset-root data/lerobot/teleopit_v4 \
   --devices 0,1,2,3
 ```
 
@@ -79,18 +87,4 @@ python scripts/run_policy_server.py \
 不在主机端裁剪；任何超出 canonical `[0, 1]` 的值都会被拒绝，以免隐藏 embodiment
 或 normalization 错误。
 
-GR00T N1.7 的 inference-time RTC 可显式启用，无需重新训练或修改板载协议：
-
-```bash
-python scripts/run_policy_server.py \
-  --backend lerobot \
-  --checkpoint /path/to/pretrained_model \
-  --device cuda \
-  --groot-rtc-execution-horizon 8
-```
-
-RTC 当前要求 checkpoint 使用 `use_relative_actions=false`；统一训练 profile 已显式固定
-该值。主机会缓存 postprocessor 前的模型空间 chunk，通过请求携带的板载单调时间戳截取
-未执行 overlap，并用最近成功推理延迟估计 `inference_delay`。缓存随 session reset
-清空。原理、限制以及 `replan_steps`/`execution_horizon` 调参方法见
-[`groot-rtc.md`](groot-rtc.md)。
+服务没有 RTC 或 overlap aggregation；每个请求只产生一个独立的新 chunk。

@@ -40,7 +40,7 @@ checkpoint 与 processor 的最大有效 horizon，端侧用 `high_level_policy.
 ```bash
 python scripts/train_policy.py \
   --policy act \
-  --dataset-root data/lerobot/teleopit_v3 \
+  --dataset-root data/lerobot/teleopit_v4 \
   --devices 0
 ```
 
@@ -60,7 +60,7 @@ python scripts/train_policy.py \
 ```bash
 python scripts/train_policy.py \
   --policy act \
-  --dataset-root data/lerobot/teleopit_v3 \
+  --dataset-root data/lerobot/teleopit_v4 \
   --devices 0 \
   --policy-arg vision_backbone=resnet34
 ```
@@ -86,6 +86,23 @@ optimizer step、scheduler step 和日志/checkpoint step。DDP 包装、数据�
 
 训练固定关闭 evaluation，并使用全部 episode。`cpu` 只用于启动器冒烟，且必须使用
 `--precision no`。
+
+## Root-pose labels
+
+转换后的数据集保存 episode-local absolute reference actions，便于 ReplayPolicy 直接
+读取。训练 worker 在 normalization/GR00T packing 之前，动态将每个样本的 root action
+变换为相对该 action chunk 第 0 帧的 SE(3) delta：
+
+```text
+delta_pose[k] = inverse(reference_pose[0]) * reference_pose[k]
+```
+
+它同时按相同表示重新计算 action normalization statistics；原始数据集 metadata
+不会被写回。模型动作是 52D：3D relative translation、6D rotation（旋转矩阵前两列）
+和原有 43D absolute joint/hand/neck target。第 0 帧 delta 被固定为 identity。该
+processor 会随 checkpoint 序列化，推理时 observation 没有 action，所以它是 no-op；
+serving adapter 将 6D rotation 正交化并转回 quaternion，再使用请求 anchor 重建 canonical
+50D response。
 
 ## Logging
 

@@ -8,6 +8,8 @@ from typing import Any
 
 import numpy as np
 
+from lerobot_teleopit.data.action_codec import build_policy_state
+from lerobot_teleopit.hand_calibration import HandCalibration
 from lerobot_teleopit.policy.base import Observation
 from lerobot_teleopit.server.serializer import ProtocolError, decode_float32_array
 
@@ -17,6 +19,7 @@ MAX_RESPONSE_BYTES = 262_144
 MAX_IMAGE_BYTES = 1_572_864
 MAX_TASK_UTF8_BYTES = 1_024
 MAX_SESSION_ID_UTF8_BYTES = 128
+_HAND_CALIBRATION = HandCalibration.load()
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,10 @@ def parse_observation(data: dict[str, Any]) -> Observation:
         "task",
         "image_encoding",
         "image",
-        "state",
+        "body_joint_positions",
+        "dex_state",
+        "neck_state",
+        "source_reference_root_pose",
     }
     _require_exact_fields(data, fields, endpoint="get_action")
     session_id = _session_id(data["session_id"])
@@ -82,14 +88,40 @@ def parse_observation(data: dict[str, Any]) -> Observation:
         )
     if not image.startswith(b"\xff\xd8") or not image.endswith(b"\xff\xd9"):
         raise ProtocolError("invalid_image", "image does not have JPEG start/end markers")
-    state = decode_float32_array(data["state"], name="state", expected_shape=(68,))
-    quaternion_norm = float(np.linalg.norm(state[58:62]))
+    body_joint_positions = decode_float32_array(
+        data["body_joint_positions"],
+        name="body_joint_positions",
+        expected_shape=(29,),
+    )
+    dex_state = decode_float32_array(data["dex_state"], name="dex_state", expected_shape=(12,))
+    neck_state = decode_float32_array(
+        data["neck_state"], name="neck_state", expected_shape=(2,)
+    )
+    source_reference_root_pose = decode_float32_array(
+        data["source_reference_root_pose"],
+        name="source_reference_root_pose",
+        expected_shape=(7,),
+    )
+    quaternion_norm = float(np.linalg.norm(source_reference_root_pose[3:7]))
     if quaternion_norm < 1e-8:
-        raise ProtocolError("invalid_state", "state base quaternion has a near-zero norm")
+        raise ProtocolError(
+            "invalid_reference_pose",
+            "source_reference_root_pose quaternion has a near-zero norm",
+        )
     if abs(quaternion_norm - 1.0) > 1e-3:
         raise ProtocolError(
-            "invalid_state", f"state base quaternion norm must be near 1, got {quaternion_norm:.6g}"
+            "invalid_reference_pose",
+            "source_reference_root_pose quaternion norm must be near 1, "
+            f"got {quaternion_norm:.6g}",
         )
+    source_reference_root_pose = source_reference_root_pose.copy()
+    source_reference_root_pose[3:7] /= np.float32(quaternion_norm)
+    state = build_policy_state(
+        body_joint_positions,
+        dex_state,
+        neck_state,
+        _HAND_CALIBRATION,
+    )
     return Observation(
         session_id=session_id,
         sequence_id=sequence_id,
@@ -97,6 +129,7 @@ def parse_observation(data: dict[str, Any]) -> Observation:
         task=task,
         jpeg_image=image,
         state=state,
+        source_reference_root_pose=source_reference_root_pose,
     )
 
 

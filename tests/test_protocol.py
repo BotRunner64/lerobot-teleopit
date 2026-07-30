@@ -43,8 +43,13 @@ def _reply(service: PolicyService, request: bytes) -> dict[str, object]:
 def _observation(
     sequence: int, *, session: str = "session-1", task: str = "pick"
 ) -> dict[str, object]:
-    state = np.zeros(68, dtype=np.float32)
-    state[58] = 1.0
+    body_joint_positions = np.linspace(-0.2, 0.2, 29, dtype=np.float32)
+    dex_state = np.full(12, 250.0, dtype=np.float32)
+    neck_state = np.array([5.0, 10.0], dtype=np.float32)
+    source_reference_root_pose = np.array(
+        [1.0, 2.0, 0.78, 1.0, 0.0, 0.0, 0.0],
+        dtype=np.float32,
+    )
     return {
         "session_id": session,
         "sequence_id": sequence,
@@ -52,7 +57,12 @@ def _observation(
         "task": task,
         "image_encoding": "jpeg",
         "image": b"\xff\xd8test\xff\xd9",
-        "state": encode_float32_array(state),
+        "body_joint_positions": encode_float32_array(body_joint_positions),
+        "dex_state": encode_float32_array(dex_state),
+        "neck_state": encode_float32_array(neck_state),
+        "source_reference_root_pose": encode_float32_array(
+            source_reference_root_pose
+        ),
     }
 
 
@@ -76,6 +86,11 @@ def test_describe_reset_and_replay_tail() -> None:
         "ready",
     }
     assert describe_data["action_dim"] == 50
+    assert describe_data["observation_dim"] == 43
+    assert (
+        describe_data["observation_schema"]
+        == "teleopit-g1-joint-pos-dex-neck-state"
+    )
     assert describe_data["max_action_horizon"] == 2
 
     reset = _reply(
@@ -134,6 +149,38 @@ def test_requires_reset_and_monotonic_sequence() -> None:
     assert stale["error"]["code"] == "stale_sequence"  # type: ignore[index]
 
 
+def test_old_monolithic_state_request_is_rejected() -> None:
+    service = PolicyService(ReplayPolicy(_actions(2), chunk_size=1))
+    _reply(service, _request("reset", {"session_id": "session-1", "task": "pick"}))
+    observation = _observation(0)
+    for field in (
+        "body_joint_positions",
+        "dex_state",
+        "neck_state",
+        "source_reference_root_pose",
+    ):
+        del observation[field]
+    observation["state"] = encode_float32_array(np.zeros(68, dtype=np.float32))
+
+    reply = _reply(service, _request("get_action", observation))
+
+    assert reply["ok"] is False
+    assert reply["error"]["code"] == "invalid_request"  # type: ignore[index]
+
+
+def test_source_reference_pose_requires_unit_quaternion() -> None:
+    service = PolicyService(ReplayPolicy(_actions(2), chunk_size=1))
+    _reply(service, _request("reset", {"session_id": "session-1", "task": "pick"}))
+    observation = _observation(0)
+    invalid_anchor = np.zeros(7, dtype=np.float32)
+    observation["source_reference_root_pose"] = encode_float32_array(invalid_anchor)
+
+    reply = _reply(service, _request("get_action", observation))
+
+    assert reply["ok"] is False
+    assert reply["error"]["code"] == "invalid_reference_pose"  # type: ignore[index]
+
+
 def test_envelope_rejects_extra_metadata() -> None:
     service = PolicyService(ReplayPolicy(_actions()))
     payload = msgpack.packb(
@@ -168,62 +215,16 @@ def test_server_cli_uses_one_lerobot_backend() -> None:
     )
     assert args.backend == "lerobot"
     assert str(args.checkpoint) == "model"
-    assert args.act_temporal_ensemble_coeff == pytest.approx(0.01)
-    assert not args.no_act_temporal_ensemble
-    assert args.groot_rtc_execution_horizon is None
-    assert args.groot_rtc_ramp_rate is None
     validate_backend_args(parser, args)
-
-    rtc = parser.parse_args(
-        [
-            "--backend",
-            "lerobot",
-            "--checkpoint",
-            "model",
-            "--groot-rtc-execution-horizon",
-            "8",
-            "--groot-rtc-ramp-rate",
-            "6.0",
-        ]
-    )
-    validate_backend_args(parser, rtc)
-    assert rtc.groot_rtc_execution_horizon == 8
-    assert rtc.groot_rtc_ramp_rate == pytest.approx(6.0)
-
-    disabled_ensemble = parser.parse_args(
-        [
-            "--backend",
-            "lerobot",
-            "--checkpoint",
-            "model",
-            "--no-act-temporal-ensemble",
-        ]
-    )
-    assert disabled_ensemble.no_act_temporal_ensemble
 
     with pytest.raises(SystemExit):
         parser.parse_args(["--execution-horizon", "15"])
 
     with pytest.raises(SystemExit):
-        validate_backend_args(
-            parser,
-            parser.parse_args(["--groot-rtc-execution-horizon", "8"]),
-        )
+        parser.parse_args(["--groot-rtc-execution-horizon", "8"])
 
     with pytest.raises(SystemExit):
-        validate_backend_args(
-            parser,
-            parser.parse_args(
-                [
-                    "--backend",
-                    "lerobot",
-                    "--checkpoint",
-                    "model",
-                    "--groot-rtc-ramp-rate",
-                    "6.0",
-                ]
-            ),
-        )
+        parser.parse_args(["--no-act-temporal-ensemble"])
 
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--backend", "act"])

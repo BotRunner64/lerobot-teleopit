@@ -345,9 +345,6 @@ def serve_policy(
     chunk_size: int = 15,
     checkpoint: str | Path | None = None,
     device: str = "cuda",
-    act_temporal_ensemble_coeff: float | None = 0.01,
-    groot_rtc_execution_horizon: int | None = None,
-    groot_rtc_ramp_rate: float | None = None,
     record_dir: str | Path | None = None,
 ) -> None:
     validate_server_options(
@@ -356,10 +353,6 @@ def serve_policy(
         repo_id=repo_id,
         checkpoint=checkpoint,
     )
-    if backend != "lerobot" and (
-        groot_rtc_execution_horizon is not None or groot_rtc_ramp_rate is not None
-    ):
-        raise ValueError("GR00T RTC options require the lerobot backend")
     if backend == "replay":
         policy: Policy = ReplayPolicy.from_lerobot(
             repo_id=repo_id,
@@ -374,9 +367,6 @@ def serve_policy(
         policy = LeRobotPolicy(
             checkpoint,
             device=device,
-            act_temporal_ensemble_coeff=act_temporal_ensemble_coeff,
-            groot_rtc_execution_horizon=groot_rtc_execution_horizon,
-            groot_rtc_ramp_rate=groot_rtc_ramp_rate,
         )
 
     recorder = None
@@ -398,21 +388,6 @@ def serve_policy(
                 "chunk_size": chunk_size,
                 "checkpoint": None if checkpoint_path is None else str(checkpoint_path),
                 "device": device,
-                "act_temporal_ensemble_coeff": (
-                    act_temporal_ensemble_coeff
-                    if policy_description.policy_type == "act"
-                    else None
-                ),
-                "groot_rtc_execution_horizon": (
-                    groot_rtc_execution_horizon
-                    if policy_description.policy_type == "groot"
-                    else None
-                ),
-                "groot_rtc_ramp_rate": (
-                    groot_rtc_ramp_rate
-                    if policy_description.policy_type == "groot"
-                    else None
-                ),
                 "bind": bind,
             },
         )

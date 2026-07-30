@@ -20,7 +20,7 @@ from lerobot_teleopit.policy.base import ACTION_DIM, Observation, PolicyDescript
 LOGGER = logging.getLogger(__name__)
 
 RECORDING_FORMAT = "lerobot-teleopit-policy-recording"
-RECORDING_VERSION = 1
+RECORDING_VERSION = 2
 DEFAULT_QUEUE_SIZE = 128
 
 
@@ -35,6 +35,7 @@ class _RequestRecord:
     event: dict[str, object]
     jpeg_image: bytes
     state: np.ndarray
+    source_reference_root_pose: np.ndarray
     actions: np.ndarray
     sequence_id: int
     source_timestamp_ns: int
@@ -84,7 +85,10 @@ class PolicyRecorder:
                 "writer_queue_size": queue_size,
                 "request_file_contents": {
                     "jpeg_image": "uint8[N], exact request JPEG bytes",
-                    "state": "float32[68]",
+                    "state": "float32[43], canonical model state",
+                    "source_reference_root_pose": (
+                        "float32[7], session-local source reference xyz+wxyz"
+                    ),
                     "actions": (
                         "float32[T,50], final synchronous server response after "
                         "policy adaptation"
@@ -189,6 +193,9 @@ class PolicyRecorder:
                 event=event,
                 jpeg_image=bytes(observation.jpeg_image),
                 state=np.ascontiguousarray(observation.state, dtype=np.float32).copy(),
+                source_reference_root_pose=np.ascontiguousarray(
+                    observation.source_reference_root_pose, dtype=np.float32
+                ).copy(),
                 actions=action_array.copy(),
                 sequence_id=observation.sequence_id,
                 source_timestamp_ns=observation.onboard_monotonic_timestamp_ns,
@@ -252,6 +259,9 @@ class PolicyRecorder:
                 event=event,
                 jpeg_image=bytes(observation.jpeg_image),
                 state=np.ascontiguousarray(observation.state, dtype=np.float32).copy(),
+                source_reference_root_pose=np.ascontiguousarray(
+                    observation.source_reference_root_pose, dtype=np.float32
+                ).copy(),
                 actions=np.empty((0, ACTION_DIM), dtype=np.float32),
                 sequence_id=observation.sequence_id,
                 source_timestamp_ns=observation.onboard_monotonic_timestamp_ns,
@@ -334,6 +344,7 @@ class PolicyRecorder:
                     stream,
                     jpeg_image=np.frombuffer(item.jpeg_image, dtype=np.uint8),
                     state=item.state,
+                    source_reference_root_pose=item.source_reference_root_pose,
                     actions=item.actions,
                     sequence_id=np.int64(item.sequence_id),
                     source_onboard_monotonic_timestamp_ns=np.int64(item.source_timestamp_ns),

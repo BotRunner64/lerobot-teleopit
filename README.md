@@ -2,7 +2,7 @@
 
 Teleopit 的主机侧数据与策略服务。本仓库只负责：
 
-- 合并并严格校验 Teleopit v3 HDF5/MP4 录制；
+- 合并并严格校验 Teleopit v4 HDF5/MP4 录制；
 - 转换为 LeRobot Dataset v3 和 canonical 50D 动作；
 - 通过统一入口训练 ACT 或 GR00T N1.7；
 - 通过 msgpack/ZeroMQ 提供 ReplayPolicy 或 LeRobot checkpoint。
@@ -44,8 +44,8 @@ python scripts/merge_raw_datasets.py \
 ```bash
 python scripts/convert_dataset.py \
   --source /path/to/teleopit/raw \
-  --output data/lerobot/teleopit_v3 \
-  --repo-id local/teleopit_v3 \
+  --output data/lerobot/teleopit_v4 \
+  --repo-id local/teleopit_v4 \
   --workers 4
 ```
 
@@ -61,12 +61,12 @@ ACT 和 GR00T 共用一个入口：
 ```bash
 python scripts/train_policy.py \
   --policy act \
-  --dataset-root data/lerobot/teleopit_v3 \
+  --dataset-root data/lerobot/teleopit_v4 \
   --devices 0
 
 python scripts/train_policy.py \
   --policy groot \
-  --dataset-root data/lerobot/teleopit_v3 \
+  --dataset-root data/lerobot/teleopit_v4 \
   --devices 0,1,2,3
 ```
 
@@ -86,8 +86,8 @@ Accelerate/LeRobot 命令；模型专属高级参数通过可重复的
 ```bash
 python scripts/run_policy_server.py \
   --backend replay \
-  --dataset-root data/lerobot/teleopit_v3 \
-  --repo-id local/teleopit_v3 \
+  --dataset-root data/lerobot/teleopit_v4 \
+  --repo-id local/teleopit_v4 \
   --episode 0 \
   --chunk-size 15 \
   --bind tcp://127.0.0.1:5555
@@ -100,7 +100,6 @@ python scripts/run_policy_server.py \
   --backend lerobot \
   --checkpoint /path/to/pretrained_model \
   --device cuda \
-  --act-temporal-ensemble-coeff 0.01 \
   --bind tcp://127.0.0.1:5555
 ```
 
@@ -108,20 +107,9 @@ ACT 自动返回完整的 checkpoint `chunk_size`；GR00T 自动采用 checkpoin
 共同支持的最大有效 horizon。异步 Teleopit 客户端在当前计划继续以 30 Hz 执行时，每
 `replan_steps` 提交一次新 observation；任意时刻最多有一个主机请求在途。
 
-ACT 默认缓存重叠的完整模型预测，并使用请求中回显的板载单调时间戳做 temporal
-aggregation；默认系数是 `0.01`，仅在对照诊断时使用
-`--no-act-temporal-ensemble`。设计和时间对齐语义见
-[`docs/temporal-chunk-aggregation.md`](docs/temporal-chunk-aggregation.md)。
-
-GR00T N1.7 可为 absolute-action checkpoint 显式启用 inference-time RTC：
-
-```bash
---groot-rtc-execution-horizon 8
-```
-
-RTC 缓存模型空间 chunk，并使用同一个板载时间戳契约对齐 overlap，无需修改 Teleopit
-协议。启用条件、延迟估计以及 `replan_steps`/`execution_horizon` 调参见
-[`docs/groot-rtc.md`](docs/groot-rtc.md)。
+服务不再做 overlapping action-chunk ensemble，也不再实现 GR00T RTC。每次成功响应
+都是由当前 observation 独立预测并重建出的完整新计划；何时替换计划、执行多少步完全由
+Teleopit 的异步 receding-horizon 调度决定。
 
 现场问题需要保留服务输入输出时，可增加：
 
@@ -134,17 +122,35 @@ RTC 缓存模型空间 chunk，并使用同一个板载时间戳契约对齐 ove
 
 ## 固定契约
 
-canonical action 为 `float32[50]`：
+raw v4 数据中的 `observation.state` 仍是 68D，但模型只接收 43D canonical state：
 
 ```text
-[0:3]    episode/session-local root x/y + absolute z
-[3:7]    local root quaternion, wxyz
+[0:29]   G1 29D joint positions, rad
+[29:41]  left/right LinkerHand O6 measured closure, [0, 1]
+[41:43]  OpenNeck measured yaw/pitch, physical degrees
+```
+
+训练数据持久化的 canonical action、ReplayPolicy 输出和网络响应都是
+`float32[T,50]` reference pose：
+
+```text
+[0:3]    episode/session-local root xyz
+[3:7]    episode/session-local root quaternion, wxyz
 [7:36]   G1 29D reference joint positions, rad
 [36:48]  left/right LinkerHand O6 closure, [0, 1]
 [48:50]  OpenNeck yaw/pitch, physical degrees
 ```
 
-observation 为一张 `640x480` JPEG、`float32[68]` state 和 task。服务只公开
+训练 processor 会把每个 action chunk 的 root pose 转换成相对于该 chunk 第 0 帧的
+SE(3) delta；chunk 内所有帧都使用同一个 source frame，不是逐步 delta。ACT/GR00T
+实际预测 52D model action：3D relative translation、6D rotation 和 43D absolute
+joint/hand/neck target。推理请求必须携带 observation 时刻的
+`source_reference_root_pose`，主机把 6D rotation 转回 quaternion，并将 delta 重建为
+session-local reference pose，最后仍发送 canonical 50D response 给 Teleopit。详见
+[`docs/source-relative-root-actions.md`](docs/source-relative-root-actions.md)。
+
+`get_action` observation 包含一张 `640x480` JPEG、29D body joint positions、12D dex
+readback、2D neck readback、7D source reference root pose 和 task。服务只公开
 `ping`、`describe`、`reset`、`get_action`，默认绑定 localhost，不提供远程 `kill`。
 网络消息结构由当前服务端、板载客户端和协议测试共同定义；字段变化必须同步修改
 `/home/wubingqian/project/my_project/Teleopit/teleopit/high_level_policy/`。
