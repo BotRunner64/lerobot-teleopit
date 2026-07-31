@@ -128,7 +128,7 @@ def _load_runtime_config(
         from lerobot.configs import PreTrainedConfig
         from lerobot.policies import get_policy_class, make_pre_post_processors
 
-        import lerobot_teleopit.policy.chunk_relative_processor  # noqa: F401
+        import lerobot_teleopit.policy.planar_root_processor  # noqa: F401
     except ImportError as exc:
         raise RuntimeError(
             "LeRobot policy serving requires the policy dependencies; install the matching extras"

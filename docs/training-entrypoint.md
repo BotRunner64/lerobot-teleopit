@@ -91,18 +91,20 @@ optimizer step、scheduler step 和日志/checkpoint step。DDP 包装、数据�
 
 转换后的数据集保存 episode-local absolute reference actions，便于 ReplayPolicy 直接
 读取。训练 worker 在 normalization/GR00T packing 之前，动态将每个样本的 root action
-变换为相对该 action chunk 第 0 帧的 SE(3) delta：
+变换为平面相对 XY、绝对 Z 和相对旋转：
 
 ```text
-delta_pose[k] = inverse(reference_pose[0]) * reference_pose[k]
+delta_xy[k] = Rz(-yaw(reference_q[0])) * (reference_xy[k] - reference_xy[0])
+height[k]   = reference_z[k]
+delta_q[k]  = inverse(reference_q[0]) * reference_q[k]
 ```
 
 它同时按相同表示重新计算 action normalization statistics；原始数据集 metadata
-不会被写回。模型动作是 52D：3D relative translation、6D rotation（旋转矩阵前两列）
-和原有 43D absolute joint/hand/neck target。第 0 帧 delta 被固定为 identity。该
-processor 会随 checkpoint 序列化，推理时 observation 没有 action，所以它是 no-op；
-serving adapter 将 6D rotation 正交化并转回 quaternion，再使用请求 anchor 重建 canonical
-50D response。
+不会被写回。模型动作是 52D：2D source-yaw-relative XY、1D absolute Z、6D relative
+rotation（旋转矩阵前两列）和原有 43D absolute joint/hand/neck target。第 0 帧 XY 和
+rotation 被固定为 identity，Z 保留绝对高度。该 processor 会随 checkpoint 序列化，推理
+时 observation 没有 action，所以它是 no-op；serving adapter 使用请求 anchor 重建 XY
+和 rotation，直接使用模型预测的绝对 Z，最终仍返回 canonical 50D response。
 
 ## Logging
 

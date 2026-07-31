@@ -12,7 +12,7 @@ OBSERVATION_DIM = 43
 ACTION_SCHEMA = "teleopit-g1-reference"
 ACTION_DIM = 50
 MODEL_ACTION_DIM = 52
-ROOT_POSE_REPRESENTATION = "source-reference-delta-se3-rot6d-v1"
+ROOT_POSE_REPRESENTATION = "planar-relative-xy-absolute-z-relative-rot6d-v1"
 DATASET_FPS = 30
 MAX_ACTION_HORIZON = 50
 

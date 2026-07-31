@@ -53,9 +53,9 @@ def _write_checkpoint(
                 {"registry_name": "to_batch_processor", "config": {}},
                 {"registry_name": "device_processor", "config": {}},
                 {
-                    "registry_name": "teleopit_source_relative_root_rot6d_v1",
+                    "registry_name": "teleopit_planar_relative_xy_absolute_z_rot6d_v1",
                     "config": {
-                        "representation": "source-reference-delta-se3-rot6d-v1",
+                        "representation": "planar-relative-xy-absolute-z-relative-rot6d-v1",
                     },
                 },
                 {
@@ -81,9 +81,9 @@ def _write_checkpoint(
                 {"registry_name": "rename_observations_processor", "config": {}},
                 {"registry_name": "to_batch_processor", "config": {}},
                 {
-                    "registry_name": "teleopit_source_relative_root_rot6d_v1",
+                    "registry_name": "teleopit_planar_relative_xy_absolute_z_rot6d_v1",
                     "config": {
-                        "representation": "source-reference-delta-se3-rot6d-v1",
+                        "representation": "planar-relative-xy-absolute-z-relative-rot6d-v1",
                     },
                 },
                 {"registry_name": "groot_n1_7_pack_inputs_v1", "config": {}},
@@ -116,7 +116,10 @@ def test_manifest_creation_and_strict_reload(tmp_path: Path) -> None:
     assert loaded.n_action_steps == 3
     assert loaded.action_schema == "teleopit-g1-reference"
     assert loaded.action_dim == 50
-    assert loaded.root_pose_representation == "source-reference-delta-se3-rot6d-v1"
+    assert (
+        loaded.root_pose_representation
+        == "planar-relative-xy-absolute-z-relative-rot6d-v1"
+    )
     assert loaded.policy_type == "act"
     assert set(loaded.to_dict()) == {
         "format",
@@ -163,6 +166,22 @@ def test_manifest_signature_mismatch_fails_before_model_load(tmp_path: Path) -> 
     (checkpoint / "policy_manifest.json").write_text(json.dumps(document), encoding="utf-8")
 
     with pytest.raises(ValueError, match="action_dim mismatch"):
+        PolicyManifest.load(checkpoint)
+
+
+def test_manifest_rejects_previous_relative_z_representation(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "checkpoint"
+    _write_checkpoint(checkpoint)
+    manifest = PolicyManifest.create(
+        checkpoint,
+        checkpoint_id="act-old-relative-z",
+        dataset_repo_id="local/pick_and_place_cup",
+    )
+    document = manifest.to_dict()
+    document["root_pose_representation"] = "source-reference-delta-se3-rot6d-v1"
+    (checkpoint / "policy_manifest.json").write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="root_pose_representation mismatch"):
         PolicyManifest.load(checkpoint)
 
 

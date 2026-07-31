@@ -142,12 +142,12 @@ raw v4 数据中的 `observation.state` 仍是 68D，但模型只接收 43D cano
 ```
 
 训练 processor 会把每个 action chunk 的 root pose 转换成相对于该 chunk 第 0 帧的
-SE(3) delta；chunk 内所有帧都使用同一个 source frame，不是逐步 delta。ACT/GR00T
-实际预测 52D model action：3D relative translation、6D rotation 和 43D absolute
-joint/hand/neck target。推理请求必须携带 observation 时刻的
-`source_reference_root_pose`，主机把 6D rotation 转回 quaternion，并将 delta 重建为
-session-local reference pose，最后仍发送 canonical 50D response 给 Teleopit。详见
-[`docs/source-relative-root-actions.md`](docs/source-relative-root-actions.md)。
+source-yaw-relative XY、absolute Z 和 relative rotation；chunk 内所有帧都使用同一个
+source frame，不是逐步 delta。ACT/GR00T 实际预测 52D model action：2D relative XY、
+1D absolute Z、6D relative rotation 和 43D absolute joint/hand/neck target。推理请求仍
+携带 observation 时刻的 `source_reference_root_pose`；主机使用它重建 XY 和 rotation，
+直接采用模型预测的 Z，最后仍发送 canonical 50D response 给 Teleopit。详见
+[`docs/planar-relative-root-actions.md`](docs/planar-relative-root-actions.md)。
 
 `get_action` observation 包含一张 `640x480` JPEG、29D body joint positions、12D dex
 readback、2D neck readback、7D source reference root pose 和 task。服务只公开

@@ -57,7 +57,7 @@ class GrootAdapter(PolicyAdapter):
         pre_steps = processor_step_names(root, "policy_preprocessor.json")
         post_steps = processor_step_names(root, "policy_postprocessor.json")
         required_pre = {
-            "teleopit_source_relative_root_rot6d_v1",
+            "teleopit_planar_relative_xy_absolute_z_rot6d_v1",
             "groot_n1_7_pack_inputs_v1",
             "groot_n1_7_vlm_encode_v1",
         }

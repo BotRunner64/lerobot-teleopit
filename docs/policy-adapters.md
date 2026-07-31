@@ -11,13 +11,13 @@ Only behavior that differs by model family belongs in a `PolicyAdapter`:
 - validate policy-specific checkpoint and runtime constraints;
 - map a Teleopit observation into one unbatched LeRobot input;
 - reset model-specific state;
-- validate the postprocessed source-relative chunk and reconstruct its root pose in the request's
-  reference frame.
+- validate the postprocessed planar-relative chunk and reconstruct its root pose in the request's
+  reference frame while preserving the predicted absolute height.
 
-ACT and GR00T checkpoints predict the shared 52-dimensional model action: source-relative root
-translation, root rotation in 6D, and 43 absolute non-root targets. The common adapter decodes and
-orthonormalizes the 6D rotation, composes it with the request anchor, and returns the canonical
-50-dimensional protocol action. This conversion is not part of the network contract.
+ACT and GR00T checkpoints predict the shared 52-dimensional model action: source-yaw-relative root
+XY, absolute root Z, source-relative root rotation in 6D, and 43 absolute non-root targets. The
+common adapter reconstructs XY and rotation from the request anchor, copies Z directly, and returns
+the canonical 50-dimensional protocol action. This conversion is not part of the network contract.
 
 The registry in `policy/adapter.py` is deliberately explicit. It avoids import-time discovery and
 keeps optional policy dependencies lazy. Adding a policy requires one adapter module, one registry

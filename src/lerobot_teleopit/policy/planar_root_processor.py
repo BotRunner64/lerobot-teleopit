@@ -1,4 +1,4 @@
-"""LeRobot processor step for source-frame-relative root-pose training labels."""
+"""LeRobot processor for planar-relative root pose with absolute height."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from lerobot.types import EnvTransition, TransitionKey
 
 from lerobot_teleopit.policy.base import ACTION_DIM, MODEL_ACTION_DIM, ROOT_POSE_REPRESENTATION
 
-PROCESSOR_STEP_NAME = "teleopit_source_relative_root_rot6d_v1"
+PROCESSOR_STEP_NAME = "teleopit_planar_relative_xy_absolute_z_rot6d_v1"
 _QUATERNION_EPSILON = 1e-8
 
 
@@ -40,14 +40,6 @@ def _quaternion_multiply(left: torch.Tensor, right: torch.Tensor) -> torch.Tenso
     )
 
 
-def _quaternion_rotate(quaternion: torch.Tensor, vector: torch.Tensor) -> torch.Tensor:
-    xyz = quaternion[..., 1:]
-    twice_cross = 2.0 * torch.linalg.cross(xyz, vector, dim=-1)
-    return vector + quaternion[..., :1] * twice_cross + torch.linalg.cross(
-        xyz, twice_cross, dim=-1
-    )
-
-
 def _quaternion_to_rotation_6d(quaternion: torch.Tensor) -> torch.Tensor:
     w, x, y, z = quaternion.unbind(dim=-1)
     column0 = torch.stack(
@@ -69,8 +61,8 @@ def _quaternion_to_rotation_6d(quaternion: torch.Tensor) -> torch.Tensor:
     return torch.cat((column0, column1), dim=-1)
 
 
-def source_relative_root_actions(action: torch.Tensor) -> torch.Tensor:
-    """Convert ``[..., T, 50]`` reference actions to 52D source-relative model labels."""
+def planar_relative_root_actions(action: torch.Tensor) -> torch.Tensor:
+    """Convert ``[..., T, 50]`` actions to relative XY and absolute-Z labels."""
 
     if not torch.is_tensor(action) or not action.dtype.is_floating_point:
         raise TypeError("Teleopit action must be a floating-point Tensor")
@@ -92,7 +84,7 @@ def source_relative_root_actions(action: torch.Tensor) -> torch.Tensor:
         batch = action
 
     result = batch.new_empty((*batch.shape[:-1], MODEL_ACTION_DIM))
-    anchor_position = batch[:, :1, :3]
+    anchor_xy = batch[:, :1, :2]
     anchor_quaternion = _normalize_quaternion(
         batch[:, :1, 3:7], name="source reference quaternion"
     )
@@ -100,17 +92,24 @@ def source_relative_root_actions(action: torch.Tensor) -> torch.Tensor:
         batch[:, :, 3:7], name="target reference quaternion"
     )
     inverse_anchor = _quaternion_conjugate(anchor_quaternion)
-    result[:, :, :3] = _quaternion_rotate(
-        inverse_anchor.expand_as(target_quaternion),
-        batch[:, :, :3] - anchor_position,
+    anchor_w, anchor_x, anchor_y, anchor_z = anchor_quaternion.unbind(dim=-1)
+    anchor_yaw = torch.atan2(
+        2.0 * (anchor_w * anchor_z + anchor_x * anchor_y),
+        1.0 - 2.0 * (anchor_y * anchor_y + anchor_z * anchor_z),
     )
+    cosine = torch.cos(anchor_yaw)
+    sine = torch.sin(anchor_yaw)
+    translated_xy = batch[:, :, :2] - anchor_xy
+    result[:, :, 0] = cosine * translated_xy[:, :, 0] + sine * translated_xy[:, :, 1]
+    result[:, :, 1] = -sine * translated_xy[:, :, 0] + cosine * translated_xy[:, :, 1]
+    result[:, :, 2] = batch[:, :, 2]
     relative_quaternion = _normalize_quaternion(
         _quaternion_multiply(inverse_anchor, target_quaternion),
         name="source-relative quaternion",
     )
     result[:, :, 3:9] = _quaternion_to_rotation_6d(relative_quaternion)
     result[:, :, 9:] = batch[:, :, 7:]
-    result[:, 0, :3] = 0.0
+    result[:, 0, :2] = 0.0
     result[:, 0, 3:9] = result.new_tensor([1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
 
     if original_ndim == 1:
@@ -122,7 +121,7 @@ def source_relative_root_actions(action: torch.Tensor) -> torch.Tensor:
 
 @ProcessorStepRegistry.register(name=PROCESSOR_STEP_NAME)
 @dataclass
-class SourceRelativeRootProcessorStep(ProcessorStep):
+class PlanarRelativeRootProcessorStep(ProcessorStep):
     """Transform only training actions; observation-only inference is a no-op."""
 
     representation: str = ROOT_POSE_REPRESENTATION
@@ -138,7 +137,7 @@ class SourceRelativeRootProcessorStep(ProcessorStep):
         action = transition.get(TransitionKey.ACTION)
         if action is None:
             return transition
-        transition[TransitionKey.ACTION] = source_relative_root_actions(action)
+        transition[TransitionKey.ACTION] = planar_relative_root_actions(action)
         return transition
 
     def transform_features(self, features: dict[Any, Any]) -> dict[Any, Any]:

@@ -1,4 +1,4 @@
-"""Install source-relative root labels into LeRobot's stock training loop."""
+"""Install planar-relative XY and absolute-height labels into LeRobot training."""
 
 from __future__ import annotations
 
@@ -15,16 +15,16 @@ from lerobot_teleopit.data.action_codec import (
     MODEL_ACTION_DIM,
     reference_action_pairs_to_model_actions,
 )
-from lerobot_teleopit.policy.chunk_relative_processor import (
+from lerobot_teleopit.policy.planar_root_processor import (
     PROCESSOR_STEP_NAME,
-    SourceRelativeRootProcessorStep,
+    PlanarRelativeRootProcessorStep,
 )
 
 LOGGER = logging.getLogger(__name__)
-_PATCH_MARKER = "_teleopit_chunk_relative_installed"
+_PATCH_MARKER = "_teleopit_planar_root_installed"
 
 
-def compute_source_relative_action_stats(dataset: Any) -> dict[str, np.ndarray]:
+def compute_planar_root_action_stats(dataset: Any) -> dict[str, np.ndarray]:
     """Compute label statistics over every unpadded source/future pair."""
 
     reader = dataset._ensure_reader()
@@ -36,7 +36,7 @@ def compute_source_relative_action_stats(dataset: Any) -> dict[str, np.ndarray]:
     offsets = list(delta_indices["action"])
     if offsets != list(range(len(offsets))) or not offsets:
         raise ValueError(
-            "Teleopit source-relative training requires action offsets [0, 1, ..., T-1], "
+            "Teleopit planar-root training requires action offsets [0, 1, ..., T-1], "
             f"got {offsets}"
         )
 
@@ -58,11 +58,11 @@ def compute_source_relative_action_stats(dataset: Any) -> dict[str, np.ndarray]:
                 continue
             targets = episode_actions[offset:]
             anchors = episode_actions[:pair_count, :7]
-            relative = reference_action_pairs_to_model_actions(anchors, targets)
+            model_actions = reference_action_pairs_to_model_actions(anchors, targets)
             if offset == 0:
-                relative[:, :3] = 0.0
-                relative[:, 3:9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-            tracker.update(relative)
+                model_actions[:, :2] = 0.0
+                model_actions[:, 3:9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+            tracker.update(model_actions)
 
     try:
         statistics = tracker.get_statistics()
@@ -90,7 +90,7 @@ def _fixed_size_list_column(column: Any, width: int) -> np.ndarray:
 
 
 def _install_action_stats(dataset: Any) -> None:
-    stats = compute_source_relative_action_stats(dataset)
+    stats = compute_planar_root_action_stats(dataset)
     dataset.meta.stats = deepcopy(dataset.meta.stats or {})
     dataset.meta.stats["action"] = stats
     action_feature = deepcopy(dataset.meta.features.get("action"))
@@ -105,7 +105,7 @@ def _install_action_stats(dataset: Any) -> None:
     action_feature["names"] = [
         "root_delta.source_x",
         "root_delta.source_y",
-        "root_delta.source_z",
+        "root_pos.absolute_z",
         "root_delta.rotation6d_col0_x",
         "root_delta.rotation6d_col0_y",
         "root_delta.rotation6d_col0_z",
@@ -119,7 +119,7 @@ def _install_action_stats(dataset: Any) -> None:
         "action": action_feature,
     }
     LOGGER.info(
-        "Computed source-relative rot6d action statistics: labels=%d horizon=%d",
+        "Computed planar-relative XY, absolute-Z rot6d statistics: labels=%d horizon=%d",
         int(stats["count"][0]),
         len(dataset.reader.delta_indices["action"]),
     )
@@ -138,12 +138,12 @@ def _insert_processor_step(preprocessor: Any) -> None:
         ) from exc
     preprocessor.steps = [
         *preprocessor.steps[:index],
-        SourceRelativeRootProcessorStep(),
+        PlanarRelativeRootProcessorStep(),
         *preprocessor.steps[index:],
     ]
 
 
-def install_chunk_relative_training(lerobot_train: Any) -> None:
+def install_planar_root_training(lerobot_train: Any) -> None:
     """Patch only the two stock construction seams needed by Teleopit training."""
 
     if getattr(lerobot_train, _PATCH_MARKER, False):

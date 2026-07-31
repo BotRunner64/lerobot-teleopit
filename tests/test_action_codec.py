@@ -84,7 +84,7 @@ def test_policy_state_keeps_body_joint_positions_and_adds_dex_and_neck() -> None
     np.testing.assert_array_equal(policy_state[:, 41:43], neck_state)
 
 
-def test_root_delta_is_chunk_wise_and_reconstructs_absolute_reference_pose() -> None:
+def test_planar_root_is_chunk_wise_and_reconstructs_absolute_reference_pose() -> None:
     actions = np.zeros((3, 50), dtype=np.float32)
     actions[:, :3] = [[4.0, -2.0, 0.8], [5.0, -2.0, 0.9], [7.0, -2.0, 1.0]]
     actions[:, 3] = 1.0
@@ -94,16 +94,17 @@ def test_root_delta_is_chunk_wise_and_reconstructs_absolute_reference_pose() -> 
     reconstructed = model_actions_to_reference_actions(model_actions, actions[0, :7])
 
     assert model_actions.shape == (3, 52)
-    np.testing.assert_array_equal(
+    np.testing.assert_allclose(
         model_actions[0, :9],
-        [0, 0, 0, 1, 0, 0, 0, 1, 0],
+        [0, 0, 0.8, 1, 0, 0, 0, 1, 0],
     )
     np.testing.assert_allclose(model_actions[:, 0], [0.0, 1.0, 3.0])
+    np.testing.assert_allclose(model_actions[:, 2], [0.8, 0.9, 1.0])
     np.testing.assert_array_equal(model_actions[:, 9:], actions[:, 7:])
     np.testing.assert_allclose(reconstructed, actions, atol=1e-6)
 
 
-def test_source_relative_root_is_invariant_to_global_yaw_and_translation() -> None:
+def test_planar_root_is_xy_yaw_invariant_and_keeps_absolute_height() -> None:
     actions = np.zeros((3, 50), dtype=np.float32)
     actions[:, :3] = [[0.2, -0.3, 0.8], [0.4, -0.1, 0.9], [0.8, 0.2, 1.0]]
     actions[:, 3:7] = np.stack([_yaw_quaternion(yaw) for yaw in (0.2, 0.4, 0.7)])
@@ -122,10 +123,34 @@ def test_source_relative_root_is_invariant_to_global_yaw_and_translation() -> No
     transformed_model_actions = reference_actions_to_model_actions(transformed)
 
     np.testing.assert_allclose(
-        transformed_model_actions,
-        original_model_actions,
+        transformed_model_actions[:, :2],
+        original_model_actions[:, :2],
         atol=1e-6,
     )
+    np.testing.assert_allclose(
+        transformed_model_actions[:, 3:],
+        original_model_actions[:, 3:],
+        atol=1e-6,
+    )
+    np.testing.assert_allclose(
+        transformed_model_actions[:, 2],
+        original_model_actions[:, 2] + 2.0,
+    )
+
+
+def test_absolute_height_does_not_follow_source_anchor_height() -> None:
+    actions = np.zeros((3, 50), dtype=np.float32)
+    actions[:, :3] = [[0.0, 0.0, 0.78], [0.1, 0.0, 0.79], [0.2, 0.1, 0.8]]
+    actions[:, 3] = 1.0
+    actions[:, 36:48] = 0.5
+    model_actions = reference_actions_to_model_actions(actions)
+    lowered_anchor = actions[0, :7].copy()
+    lowered_anchor[2] = 0.55
+
+    reconstructed = model_actions_to_reference_actions(model_actions, lowered_anchor)
+
+    np.testing.assert_allclose(reconstructed[:, 2], actions[:, 2])
+    np.testing.assert_allclose(reconstructed[:, :2], actions[:, :2])
 
 
 def test_rotation_6d_round_trip_is_invariant_to_quaternion_sign() -> None:

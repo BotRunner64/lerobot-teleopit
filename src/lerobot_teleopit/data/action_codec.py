@@ -17,7 +17,8 @@ POLICY_STATE_DIM = BODY_JOINT_DIM + HAND_DIM + NECK_DIM
 CANONICAL_ACTION_DIM = 50
 MODEL_ACTION_DIM = 52
 ROOT_POSE = slice(0, 7)
-ROOT_POSITION = slice(0, 3)
+ROOT_PLANAR_POSITION = slice(0, 2)
+ROOT_HEIGHT = 2
 ROOT_QUATERNION = slice(3, 7)
 HAND_ACTION = slice(36, 48)
 MODEL_ROOT_ROTATION_6D = slice(3, 9)
@@ -208,9 +209,23 @@ def _rotation_matrices_to_quaternions(matrices: np.ndarray) -> np.ndarray:
 
 
 def quaternion_yaw(quaternion: object) -> float:
-    q = normalize_quaternions(np.asarray(quaternion).reshape(1, 4), name="anchor quaternion")[0]
-    w, x, y, z = q
-    return float(np.arctan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)))
+    return float(
+        quaternion_yaws(
+            np.asarray(quaternion).reshape(1, 4),
+            name="anchor quaternion",
+        )[0]
+    )
+
+
+def quaternion_yaws(values: object, *, name: str) -> np.ndarray:
+    """Return gravity-aligned yaw angles for one or more wxyz quaternions."""
+
+    q = normalize_quaternions(values, name=name)
+    w, x, y, z = q.T
+    return np.arctan2(
+        2.0 * (w * z + x * y),
+        1.0 - 2.0 * (y * y + z * z),
+    )
 
 
 def _yaw_quaternion(yaw: float) -> np.ndarray:
@@ -372,7 +387,7 @@ def validate_canonical_actions(values: object) -> np.ndarray:
 
 
 def validate_model_actions(values: object) -> np.ndarray:
-    actions = _matrix("source-relative model action", values, MODEL_ACTION_DIM)
+    actions = _matrix("planar-relative model action", values, MODEL_ACTION_DIM)
     rotation_6d_to_quaternions(
         actions[:, MODEL_ROOT_ROTATION_6D],
         name="source-relative root rotation 6D",
@@ -387,12 +402,12 @@ def _validate_hand_closure(hand: np.ndarray) -> None:
 
 
 def reference_actions_to_model_actions(values: object) -> np.ndarray:
-    """Convert one absolute reference chunk to source-relative 52D model actions."""
+    """Convert a reference chunk to planar-relative XY and absolute-height labels."""
 
     actions = validate_canonical_actions(values)
     anchors = np.repeat(actions[:1, ROOT_POSE], len(actions), axis=0)
     model_actions = reference_action_pairs_to_model_actions(anchors, actions)
-    model_actions[0, ROOT_POSITION] = 0.0
+    model_actions[0, ROOT_PLANAR_POSITION] = 0.0
     model_actions[0, MODEL_ROOT_ROTATION_6D] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     return validate_model_actions(model_actions)
 
@@ -412,15 +427,16 @@ def reference_action_pairs_to_model_actions(
         targets[:, ROOT_QUATERNION], name="target reference quaternion"
     )
     inverse_anchor_q = quaternion_conjugate(anchor_q)
-
-    relative_position = quaternion_rotate(
-        inverse_anchor_q,
-        targets[:, ROOT_POSITION] - anchors[:, :3],
-    )
+    anchor_yaw = quaternion_yaws(anchor_q, name="source reference quaternion")
+    cosine = np.cos(anchor_yaw)
+    sine = np.sin(anchor_yaw)
+    translated_xy = targets[:, ROOT_PLANAR_POSITION] - anchors[:, ROOT_PLANAR_POSITION]
     relative_quaternion = quaternion_multiply(inverse_anchor_q, target_q)
 
     model_actions = np.empty((len(targets), MODEL_ACTION_DIM), dtype=np.float64)
-    model_actions[:, ROOT_POSITION] = relative_position
+    model_actions[:, 0] = cosine * translated_xy[:, 0] + sine * translated_xy[:, 1]
+    model_actions[:, 1] = -sine * translated_xy[:, 0] + cosine * translated_xy[:, 1]
+    model_actions[:, ROOT_HEIGHT] = targets[:, ROOT_HEIGHT]
     model_actions[:, MODEL_ROOT_ROTATION_6D] = quaternions_to_rotation_6d(
         relative_quaternion,
         name="source-relative root quaternion",
@@ -442,23 +458,26 @@ def model_actions_to_reference_actions(
     anchor_q = normalize_quaternions(
         anchor[None, 3:7], name="source reference root quaternion"
     )[0]
-    relative_position = model_actions[:, ROOT_POSITION].astype(np.float64)
+    relative_xy = model_actions[:, ROOT_PLANAR_POSITION].astype(np.float64)
+    absolute_height = model_actions[:, ROOT_HEIGHT].astype(np.float64)
     relative_quaternion = rotation_6d_to_quaternions(
         model_actions[:, MODEL_ROOT_ROTATION_6D],
         name="source-relative root rotation 6D",
     )
     if enforce_source_identity:
-        relative_position = relative_position.copy()
+        relative_xy = relative_xy.copy()
         relative_quaternion = relative_quaternion.copy()
-        relative_position[0] = 0.0
+        relative_xy[0] = 0.0
         relative_quaternion[0] = [1.0, 0.0, 0.0, 0.0]
 
     canonical = np.empty((len(model_actions), CANONICAL_ACTION_DIM), dtype=np.float64)
+    anchor_yaw = quaternion_yaw(anchor_q)
+    cosine = np.cos(anchor_yaw)
+    sine = np.sin(anchor_yaw)
+    canonical[:, 0] = anchor[0] + cosine * relative_xy[:, 0] - sine * relative_xy[:, 1]
+    canonical[:, 1] = anchor[1] + sine * relative_xy[:, 0] + cosine * relative_xy[:, 1]
+    canonical[:, ROOT_HEIGHT] = absolute_height
     anchor_q_rows = np.repeat(anchor_q[None], len(model_actions), axis=0)
-    canonical[:, ROOT_POSITION] = anchor[:3] + quaternion_rotate(
-        anchor_q_rows,
-        relative_position,
-    )
     canonical[:, ROOT_QUATERNION] = quaternion_multiply(
         anchor_q_rows,
         relative_quaternion,

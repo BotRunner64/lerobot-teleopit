@@ -108,11 +108,12 @@ def test_act_adapter_projects_hand_and_reconstructs_reference_actions(tmp_path) 
     np.testing.assert_allclose(canonical[:, 3:7], np.tile([1, 0, 0, 0], (50, 1)))
 
 
-def test_adapter_uses_one_source_frame_for_the_entire_chunk(tmp_path) -> None:
+def test_adapter_uses_source_frame_for_xy_and_keeps_absolute_height(tmp_path) -> None:
     adapter = GrootAdapter(_config(), _manifest())
     actions = _model_actions(40)
-    actions[0, 1, :3] = [1.0, 0.0, 0.1]
-    actions[0, 2, :3] = [2.0, 0.0, 0.2]
+    actions[0, 0, 2] = 0.85
+    actions[0, 1, :3] = [1.0, 0.0, 0.9]
+    actions[0, 2, :3] = [2.0, 0.0, 1.0]
     half_sqrt = np.float32(np.sqrt(0.5))
     anchor = np.array(
         [10.0, -3.0, 0.8, half_sqrt, 0.0, 0.0, half_sqrt],
@@ -124,7 +125,11 @@ def test_adapter_uses_one_source_frame_for_the_entire_chunk(tmp_path) -> None:
         _observation(tmp_path, source_reference_root_pose=anchor),
     )
 
-    np.testing.assert_allclose(canonical[0, :7], anchor, atol=1e-6)
+    np.testing.assert_allclose(
+        canonical[0, :7],
+        [10.0, -3.0, 0.85, *anchor[3:7]],
+        atol=1e-6,
+    )
     np.testing.assert_allclose(canonical[1, :3], [10.0, -2.0, 0.9], atol=1e-6)
     np.testing.assert_allclose(canonical[2, :3], [10.0, -1.0, 1.0], atol=1e-6)
     np.testing.assert_allclose(canonical[:3, 3:7], np.tile(anchor[3:7], (3, 1)))

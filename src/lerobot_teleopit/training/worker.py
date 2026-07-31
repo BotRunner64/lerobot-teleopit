@@ -61,9 +61,9 @@ def run_training_worker(
 
     # Install the action representation on the real LeRobot pipeline before
     # gradient accumulation wraps that pipeline in MicrobatchingPreprocessor.
-    from lerobot_teleopit.training.chunk_relative import install_chunk_relative_training
+    from lerobot_teleopit.training.planar_root import install_planar_root_training
 
-    install_chunk_relative_training(lerobot_train)
+    install_planar_root_training(lerobot_train)
     if gradient_accumulation_steps > 1:
         from lerobot_teleopit.training.gradient_accumulation import (
             install_gradient_accumulation,

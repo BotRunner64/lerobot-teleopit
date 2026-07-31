@@ -27,7 +27,8 @@ yaw/pitch。N1.7 processor 将 43D state 和 52D model action padding 到模型�
 上限，并使用 `embodiment_tag=new_embodiment` 读取 Teleopit 数据集统计。adapter 把每次
 请求中的 `task` 交给官方 processor。
 
-训练前置 processor 会把 chunk 内 root pose 统一表示为相对第 0 帧的 SE(3) delta；
+训练前置 processor 会把 chunk 内 root pose 统一表示为相对第 0 帧的平面 XY、绝对 Z 和
+相对旋转；
 其中旋转使用 rotation matrix 前两列组成的 6D 表示。GR00T 预测后，adapter 将其还原为
 quaternion，并使用请求中的 source reference root pose 重建 session-local reference
 pose，最终响应仍是 50D。`use_relative_actions=false` 仍用于关闭 GR00T 自带的逐步

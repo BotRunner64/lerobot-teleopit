@@ -36,7 +36,7 @@ class ActAdapter(PolicyAdapter):
             "rename_observations_processor",
             "to_batch_processor",
             "device_processor",
-            "teleopit_source_relative_root_rot6d_v1",
+            "teleopit_planar_relative_xy_absolute_z_rot6d_v1",
             "normalizer_processor",
         ]
         expected_post = ["unnormalizer_processor", "device_processor"]

@@ -16,13 +16,14 @@ dependency.
   request is in flight while the current `[T, 50]` plan continues at 30 Hz, and
   Teleopit submits a fresh observation every configured replan stride.
 - Every successful learned-policy response is independently reconstructed from
-  a source-relative model chunk; the host does not aggregate overlapping chunks.
+  planar-relative XY, absolute-Z model output; the host does not aggregate
+  overlapping chunks.
 - `get_action` carries the observation-time source reference root pose. The host
   returns session-local absolute reference poses after reconstruction.
 
 ## Design documents
 
-- Source-relative root-action representation:
-  [`docs/source-relative-root-actions.md`](docs/source-relative-root-actions.md)
+- Planar-relative root-action representation with absolute height:
+  [`docs/planar-relative-root-actions.md`](docs/planar-relative-root-actions.md)
 - Unified ACT/GR00T training entry point:
   [`docs/training-entrypoint.md`](docs/training-entrypoint.md)
