@@ -12,7 +12,7 @@ Teleopit 录制 -> LeRobot Dataset -> ACT / GR00T -> Policy Server -> Teleopit O
 
 ## 安装
 
-需要 [uv](https://docs.astral.sh/uv/)。项目使用 Python 3.12。
+需要 [uv](https://docs.astral.sh/uv/)。LeRobot 0.6.0 要求 Python 3.12 或更新版本。
 
 ```bash
 git clone https://github.com/BotRunner64/lerobot-teleopit.git
