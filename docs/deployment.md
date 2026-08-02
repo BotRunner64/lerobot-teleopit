@@ -1,15 +1,21 @@
-# 部署策略
+# Policy Deployment
 
-策略服务运行在主机工作站，机器人端运行 Teleopit。两边通过 ZeroMQ 连接，不需要共享
-Python 环境。
+[English](deployment.md) | [中文](deployment.zh-CN.md)
 
-建议先回放一条 dataset，确认网络和机器人侧执行正常，再加载训练好的模型。开始前请先按
-[README](../README.md#安装) 安装对应依赖。
+The policy service runs on a host workstation, while Teleopit runs on the
+robot. The two communicate over ZeroMQ and do not need to share a Python
+environment.
 
-## 1. 启动 ReplayPolicy
+Start by replaying a dataset episode to verify the network connection and the
+onboard execution path before loading a trained model. Before you begin,
+install the appropriate dependencies by following the
+[README](../README.md#installation).
 
-ReplayPolicy 不运行模型，而是依次发送 dataset 中已经记录好的 action。它适合用来检查从
-主机到机器人的整条链路。
+## 1. Start ReplayPolicy
+
+ReplayPolicy does not run a model. It sends previously recorded actions from a
+dataset in sequence, making it useful for checking the entire path from the
+host to the robot.
 
 ```bash
 python scripts/run_policy_server.py \
@@ -22,12 +28,15 @@ python scripts/run_policy_server.py \
   --bind tcp://0.0.0.0:5555
 ```
 
-`--episode` 和 `--start-frame` 决定从哪里开始回放，`--chunk-size` 决定每次发多少帧。
-如果客户端也在本机，可以把 `--bind` 改成 `tcp://127.0.0.1:5555`。
+`--episode` and `--start-frame` select the replay starting point, while
+`--chunk-size` controls how many frames are sent in each response. If the
+client runs on the same machine, you can change `--bind` to
+`tcp://127.0.0.1:5555`.
 
-## 2. 连接 Teleopit onboard
+## 2. Connect Teleopit onboard
 
-进入机器人端的 Teleopit 仓库和它自己的环境，启动 high-level policy runtime：
+Enter the Teleopit repository and its own environment on the robot, then start
+the high-level policy runtime:
 
 ```bash
 python scripts/run/run_high_level_policy_sim2real.py \
@@ -37,15 +46,17 @@ python scripts/run/run_high_level_policy_sim2real.py \
   real_robot.network_interface=eth0
 ```
 
-把 `HOST_IP` 换成主机在机器人网络中的 IP。真机启动、安全检查和遥控器操作见 Teleopit 的
-[onboard 部署教程](https://BotRunner64.github.io/Teleopit/zh-Hans/tutorials/high-level-policy-sim2real)。
+Replace `HOST_IP` with the host workstation's IP address on the robot network.
+For real-robot startup, safety checks, and remote-controller operation, see the
+Teleopit [onboard deployment tutorial](https://BotRunner64.github.io/Teleopit/tutorials/high-level-policy-sim2real).
 
-这里使用的服务没有登录鉴权；`0.0.0.0` 只应绑定在机器人使用的局域网，不要将端口暴露到
-公网。
+This service does not provide authentication. Bind to `0.0.0.0` only on the
+robot's local network, and do not expose the port to the public internet.
 
-## 3. 换成训练好的策略
+## 3. Switch to a trained policy
 
-ReplayPolicy 可以正常执行后，停止回放服务，加载训练生成的 `pretrained_model` 目录：
+After ReplayPolicy runs successfully, stop the replay service and load the
+`pretrained_model` directory generated during training:
 
 ```bash
 python scripts/run_policy_server.py \
@@ -55,20 +66,24 @@ python scripts/run_policy_server.py \
   --bind tcp://0.0.0.0:5555
 ```
 
-`--checkpoint` 要指向 `pretrained_model` 本身，而不是它上面的 `last` 目录。ACT 和 GR00T
-使用同一个命令；GR00T 环境需要安装 `groot` extra。
+`--checkpoint` must point to the `pretrained_model` directory itself, not its
+parent `last` directory. ACT and GR00T use the same command; the GR00T
+environment requires the `groot` extra.
 
-Teleopit 会一边执行当前 action plan，一边异步请求下一份计划。重规划频率和计划切换由
-onboard 配置控制，主机端不需要额外设置。坐标系和 action 字段见
-[Action Space](planar-relative-root-actions.md)。
+Teleopit requests the next plan asynchronously while executing the current
+action plan. Replanning frequency and plan switching are controlled by the
+onboard configuration; no additional host-side setting is required. See
+[Action Space](planar-relative-root-actions.md) for coordinate frames and
+action fields.
 
-## 记录一次请求
+## Record a request
 
-如果需要检查模型实际收到和返回了什么，在 server 命令末尾增加：
+To inspect what the model actually receives and returns, append the following
+option to the server command:
 
 ```bash
 --record-dir outputs/policy-recordings
 ```
 
-服务会为本次运行创建一个新目录，其中包含相机帧、state、root pose、返回的 action 和
-`events.jsonl`。
+The service creates a new directory for the run containing camera frames,
+state, root poses, returned actions, and `events.jsonl`.

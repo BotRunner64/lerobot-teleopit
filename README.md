@@ -1,48 +1,52 @@
 # lerobot-teleopit
 
-把 Teleopit 遥操录制转换成 LeRobot Dataset，训练 ACT / GR00T N1.7，并在主机工作站上
-运行策略服务。
+Convert Teleopit teleoperation recordings into LeRobot Datasets, train ACT or
+GR00T N1.7 policies, and run a policy service on a host workstation.
 
 ```text
-Teleopit 录制 -> LeRobot Dataset -> ACT / GR00T -> Policy Server -> Teleopit Onboard
+Teleopit recording -> LeRobot Dataset -> ACT / GR00T -> Policy Server -> Teleopit Onboard
 ```
 
-机器人上的实时控制仍由 [Teleopit](https://github.com/BotRunner64/Teleopit) 负责。本仓库只在
-主机侧处理数据、训练模型和生成 action plan，不直接控制电机。
+Real-time robot control remains the responsibility of
+[Teleopit](https://github.com/BotRunner64/Teleopit). This repository handles
+data conversion, model training, and action-plan generation on the host; it
+does not control the robot motors directly.
 
-## 安装
+## Installation
 
-需要 [uv](https://docs.astral.sh/uv/)。LeRobot 0.6.0 要求 Python 3.12 或更新版本。
+[uv](https://docs.astral.sh/uv/) is required. LeRobot 0.6.0 requires Python
+3.12 or later.
 
 ```bash
 git clone https://github.com/BotRunner64/lerobot-teleopit.git
 cd lerobot-teleopit
 ```
 
-根据要做的事情选择一组依赖：
+Install the dependency groups needed for your use case:
 
 ```bash
-# 转换数据，或运行 ReplayPolicy
+# Convert datasets or run ReplayPolicy
 uv sync --extra dataset
 
-# 训练或部署 ACT
+# Train or deploy ACT
 uv sync --extra dataset --extra train
 
-# 训练或部署 GR00T N1.7
+# Train or deploy GR00T N1.7
 uv sync --extra dataset --extra train --extra groot
 ```
 
-随后激活项目环境：
+Then activate the project environment:
 
 ```bash
 source .venv/bin/activate
 ```
 
-参与开发时，在上面的命令末尾加上 `--extra dev`。项目当前固定使用 LeRobot 0.6.0。
+For development, append `--extra dev` to the appropriate command above. The
+project currently pins LeRobot to version 0.6.0.
 
-## 快速开始
+## Quick start
 
-将一份 Teleopit 录制转换为 LeRobot Dataset：
+Convert a Teleopit recording into a LeRobot Dataset:
 
 ```bash
 python scripts/convert_dataset.py \
@@ -51,7 +55,7 @@ python scripts/convert_dataset.py \
   --repo-id local/my_task
 ```
 
-在第一张 GPU 上训练 ACT：
+Train ACT on the first GPU:
 
 ```bash
 python scripts/train_policy.py \
@@ -60,16 +64,21 @@ python scripts/train_policy.py \
   --devices 0
 ```
 
-训练结束后，先用 ReplayPolicy 接通机器人侧，再换成生成的 checkpoint。完整命令和参数见
-下面的文档。
+After training, connect the onboard runtime with ReplayPolicy first, then
+switch to the generated checkpoint. See the documents below for complete
+commands and options.
 
-## 文档
+## Documentation
 
-- [数据转换与训练](docs/training-entrypoint.md)：合并录制、转换数据、训练 ACT 或 GR00T。
-- [部署策略](docs/deployment.md)：连接 Teleopit onboard，回放数据或运行训练好的策略。
-- [Action Space](docs/planar-relative-root-actions.md)：模型输入输出和 root pose 坐标变换。
+| Topic | English | 中文 |
+| --- | --- | --- |
+| Dataset conversion and training | [English](docs/training-entrypoint.md) | [中文](docs/training-entrypoint.zh-CN.md) |
+| Policy deployment | [English](docs/deployment.md) | [中文](docs/deployment.zh-CN.md) |
+| Action space and root-pose transforms | [English](docs/planar-relative-root-actions.md) | [中文](docs/planar-relative-root-actions.zh-CN.md) |
 
-## 开发检查
+Each document pair contains the same technical content in both languages.
+
+## Development checks
 
 ```bash
 uv run ruff check .

@@ -1,11 +1,15 @@
-# 数据转换与训练
+# Dataset Conversion and Training
 
-本页从 Teleopit 的遥操录制开始，依次完成数据转换和策略训练。开始前请先按
-[README](../README.md#安装) 安装对应模型的依赖。
+[English](training-entrypoint.md) | [中文](training-entrypoint.zh-CN.md)
 
-## 准备录制
+This page starts with Teleopit teleoperation recordings and walks through data
+conversion and policy training. Before you begin, install the dependencies for
+the appropriate model by following the [README](../README.md#installation).
 
-转换脚本接收 Teleopit v4 dataset，目录大致如下：
+## Prepare recordings
+
+The conversion script accepts a Teleopit v4 dataset with approximately the
+following directory structure:
 
 ```text
 data/raw/my_task/
@@ -15,12 +19,13 @@ data/raw/my_task/
 └── videos/d435i_rgb/episode_000000.mp4
 ```
 
-如何录制数据见 Teleopit 的
-[遥操数据集文档](https://BotRunner64.github.io/Teleopit/zh-Hans/reference/resources/teleoperation-datasets)。
+For instructions on recording data, see Teleopit's
+[teleoperation dataset documentation](https://BotRunner64.github.io/Teleopit/reference/resources/teleoperation-datasets).
 
-### 合并多次录制（可选）
+### Merge multiple recording sessions (optional)
 
-如果同一个任务分成了几次录制，可以在转换前合并：
+If the same task was recorded across multiple sessions, merge them before
+conversion:
 
 ```bash
 python scripts/merge_raw_datasets.py \
@@ -28,9 +33,10 @@ python scripts/merge_raw_datasets.py \
   --output data/raw/my_task
 ```
 
-合并后的 episode 会按照 `--source` 中的目录顺序排列。
+Episodes in the merged dataset follow the order of the directories passed to
+`--source`.
 
-### 转换成 LeRobot Dataset
+### Convert to a LeRobot Dataset
 
 ```bash
 python scripts/convert_dataset.py \
@@ -40,13 +46,13 @@ python scripts/convert_dataset.py \
   --workers 4
 ```
 
-本地数据集的 `--repo-id` 使用 `local/<名字>` 即可。转换完成后，
-`data/lerobot/my_task` 可以直接用于训练或 ReplayPolicy。
+For a local dataset, use `local/<name>` as the `--repo-id`. After conversion,
+`data/lerobot/my_task` can be used directly for training or with ReplayPolicy.
 
-## 训练策略
+## Train a policy
 
-ACT 和 GR00T 使用同一个训练脚本。`--devices 0` 表示第一张 GPU；多卡训练写成
-`--devices 0,1,2,3`。
+ACT and GR00T use the same training script. `--devices 0` selects the first
+GPU; for multi-GPU training, use a list such as `--devices 0,1,2,3`.
 
 ### ACT
 
@@ -66,25 +72,27 @@ python scripts/train_policy.py \
   --devices 0,1,2,3
 ```
 
-GR00T 默认从 Hugging Face 下载 `nvidia/GR00T-N1.7-3B`。如果权重已经在本地，增加：
+By default, GR00T downloads `nvidia/GR00T-N1.7-3B` from Hugging Face. If the
+weights are already available locally, add:
 
 ```bash
 --policy-arg base_model_path=/models/GR00T-N1.7-3B
 ```
 
-想先确认数据、输出路径和启动参数是否正确，可以给训练命令加上 `--dry-run`。这只会打印
-最终配置，不会启动训练。
+To verify the data, output path, and launch arguments before training, add
+`--dry-run` to the training command. This prints the final configuration
+without starting training.
 
-## 常用参数
+## Common options
 
-下面是两种策略的默认训练规模：
+The default training scales for the two policies are:
 
 | Policy | Steps | Batch / GPU | Gradient accumulation | Chunk | Save every |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | ACT | 150,000 | 32 | 1 | 50 | 25,000 |
 | GR00T N1.7 | 20,000 | 1 | 8 | 40 | 1,000 |
 
-可以直接从命令行覆盖这些值：
+Override these values directly from the command line:
 
 ```bash
 python scripts/train_policy.py \
@@ -98,26 +106,30 @@ python scripts/train_policy.py \
   --output-dir outputs/train/act_my_task
 ```
 
-多卡时，总 batch size 是每张卡的 batch、梯度累积次数和 GPU 数量的乘积。没有 GPU 时可用
-`--devices cpu` 做启动检查，但不适合实际训练。
+With multiple GPUs, the total batch size is the product of the per-GPU batch
+size, the gradient accumulation count, and the number of GPUs. If no GPU is
+available, use `--devices cpu` for a launch check, but not for practical
+training.
 
-实验日志支持 `--logger wandb`、`--logger swanlab` 和 `--logger both`。登录信息分别从
-`WANDB_API_KEY` 和 `SWANLAB_API_KEY` 读取。
+Experiment logging supports `--logger wandb`, `--logger swanlab`, and
+`--logger both`. Credentials are read from `WANDB_API_KEY` and
+`SWANLAB_API_KEY`, respectively.
 
-其余参数可运行下面的命令查看：
+To view the remaining options, run:
 
 ```bash
 python scripts/train_policy.py --help
 ```
 
-## 找到训练结果
+## Find training outputs
 
-如果没有指定 `--output-dir`，结果会写入 `outputs/train/` 下自动命名的目录。部署时需要的
-是其中的：
+If `--output-dir` is not specified, results are written to an automatically
+named directory under `outputs/train/`. Deployment uses the following
+subdirectory:
 
 ```text
 checkpoints/last/pretrained_model/
 ```
 
-下一步见[部署策略](deployment.md)。模型实际学习的 action 表示见
-[Action Space](planar-relative-root-actions.md)。
+Next, see [Policy Deployment](deployment.md). For the action representation
+learned by the model, see [Action Space](planar-relative-root-actions.md).
