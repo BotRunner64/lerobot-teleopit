@@ -1,3 +1,5 @@
+![Teleopit humanoid robot performing a tabletop manipulation task](docs/assets/lerobot-teleopit.png)
+
 # lerobot-teleopit
 
 Convert Teleopit teleoperation recordings into LeRobot Datasets, train ACT or
