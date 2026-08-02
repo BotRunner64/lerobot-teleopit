@@ -1,31 +1,11 @@
-# 训练
+# 数据转换与训练
 
-安装环境后，先把 Teleopit 录制转换为 LeRobot Dataset，再通过统一入口启动 ACT 或
-GR00T N1.7。
+本页从 Teleopit 的遥操录制开始，依次完成数据转换和策略训练。开始前请先按
+[README](../README.md#安装) 安装对应模型的依赖。
 
-## 1. 安装环境
+## 准备录制
 
-ACT：
-
-```bash
-uv sync --extra dataset --extra train --extra dev
-source .venv/bin/activate
-```
-
-GR00T N1.7 额外安装 `groot`：
-
-```bash
-uv sync --extra dataset --extra train --extra groot --extra dev
-source .venv/bin/activate
-```
-
-项目固定使用 Python 3.12 和 LeRobot 0.6.0。模型权重不在仓库中，首次训练可能需要从
-Hugging Face 或 torchvision 下载。GR00T 默认使用 `nvidia/GR00T-N1.7-3B`；N1.5
-checkpoint 不受支持。
-
-## 2. 处理数据
-
-输入是 Teleopit 录制的 v4 dataset：
+转换脚本接收 Teleopit v4 dataset，目录大致如下：
 
 ```text
 data/raw/my_task/
@@ -35,9 +15,12 @@ data/raw/my_task/
 └── videos/d435i_rgb/episode_000000.mp4
 ```
 
-录制方法见 Teleopit 的[遥操数据集文档](https://BotRunner64.github.io/Teleopit/zh-Hans/reference/resources/teleoperation-datasets)。
+如何录制数据见 Teleopit 的
+[遥操数据集文档](https://BotRunner64.github.io/Teleopit/zh-Hans/reference/resources/teleoperation-datasets)。
 
-如果一次任务分成了多次录制，先按指定顺序合并：
+### 合并多次录制（可选）
+
+如果同一个任务分成了几次录制，可以在转换前合并：
 
 ```bash
 python scripts/merge_raw_datasets.py \
@@ -45,10 +28,9 @@ python scripts/merge_raw_datasets.py \
   --output data/raw/my_task
 ```
 
-source 必须使用完全一致的 schema；输入顺序就是新的 episode 顺序。输出目录非空时，只有
-确认可以替换后才传入 `--force`。
+合并后的 episode 会按照 `--source` 中的目录顺序排列。
 
-转换为 LeRobot Dataset v3：
+### 转换成 LeRobot Dataset
 
 ```bash
 python scripts/convert_dataset.py \
@@ -58,26 +40,15 @@ python scripts/convert_dataset.py \
   --workers 4
 ```
 
-转换器会检查 schema、manifest、HDF5 dtype/shape、有限值、30 Hz 视频帧数、帧率和
-`640x480` 分辨率。输出目录中会生成标准 LeRobot v3 数据以及
-`teleopit_conversion.json` 转换报告。
+本地数据集的 `--repo-id` 使用 `local/<名字>` 即可。转换完成后，
+`data/lerobot/my_task` 可以直接用于训练或 ReplayPolicy。
 
-模型使用 43D observation 和 50D canonical action；具体字段与 root pose 处理见
-[Action Space 设计](planar-relative-root-actions.md)。
+## 训练策略
 
-## 3. 启动训练
+ACT 和 GR00T 使用同一个训练脚本。`--devices 0` 表示第一张 GPU；多卡训练写成
+`--devices 0,1,2,3`。
 
-先增加 `--dry-run` 检查解析后的配置和完整 launch command：
-
-```bash
-python scripts/train_policy.py \
-  --policy act \
-  --dataset-root data/lerobot/my_task \
-  --devices 0 \
-  --dry-run
-```
-
-确认无误后去掉 `--dry-run`。ACT：
+### ACT
 
 ```bash
 python scripts/train_policy.py \
@@ -86,7 +57,7 @@ python scripts/train_policy.py \
   --devices 0
 ```
 
-GR00T N1.7：
+### GR00T N1.7
 
 ```bash
 python scripts/train_policy.py \
@@ -95,21 +66,25 @@ python scripts/train_policy.py \
   --devices 0,1,2,3
 ```
 
-默认配置：
+GR00T 默认从 Hugging Face 下载 `nvidia/GR00T-N1.7-3B`。如果权重已经在本地，增加：
 
-| Policy | Steps | Batch / GPU | Accumulation | Chunk | Save every |
+```bash
+--policy-arg base_model_path=/models/GR00T-N1.7-3B
+```
+
+想先确认数据、输出路径和启动参数是否正确，可以给训练命令加上 `--dry-run`。这只会打印
+最终配置，不会启动训练。
+
+## 常用参数
+
+下面是两种策略的默认训练规模：
+
+| Policy | Steps | Batch / GPU | Gradient accumulation | Chunk | Save every |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | ACT | 150,000 | 32 | 1 | 50 | 25,000 |
 | GR00T N1.7 | 20,000 | 1 | 8 | 40 | 1,000 |
 
-`--devices` 必须显式指定 `cpu` 或 CUDA device 列表。多卡自动使用 Accelerate DDP，有效
-global batch 为：
-
-```text
-batch per device × gradient accumulation × GPU 数量
-```
-
-常用覆盖参数：
+可以直接从命令行覆盖这些值：
 
 ```bash
 python scripts/train_policy.py \
@@ -123,26 +98,26 @@ python scripts/train_policy.py \
   --output-dir outputs/train/act_my_task
 ```
 
-模型专属字段通过可重复的 `--policy-arg NAME=VALUE` 传入，例如使用本地 GR00T 权重：
+多卡时，总 batch size 是每张卡的 batch、梯度累积次数和 GPU 数量的乘积。没有 GPU 时可用
+`--devices cpu` 做启动检查，但不适合实际训练。
+
+实验日志支持 `--logger wandb`、`--logger swanlab` 和 `--logger both`。登录信息分别从
+`WANDB_API_KEY` 和 `SWANLAB_API_KEY` 读取。
+
+其余参数可运行下面的命令查看：
 
 ```bash
---policy-arg base_model_path=/models/GR00T-N1.7-3B
+python scripts/train_policy.py --help
 ```
 
-需要实验记录时使用 `--logger wandb`、`--logger swanlab` 或 `--logger both`，API key 分别
-通过 `WANDB_API_KEY` 和 `SWANLAB_API_KEY` 提供。
+## 找到训练结果
 
-## 4. 训练输出
-
-默认输出位于 `outputs/train/<run-name>/`。正常训练要求该目录不存在。所有训练进程成功后，
-统一入口会写入：
+如果没有指定 `--output-dir`，结果会写入 `outputs/train/` 下自动命名的目录。部署时需要的
+是其中的：
 
 ```text
-<output-dir>/
-├── teleopit_train_config.json
-└── checkpoints/last/pretrained_model/
-    └── policy_manifest.json
+checkpoints/last/pretrained_model/
 ```
 
-失败的训练不会创建 manifest。部署时使用 `checkpoints/last/pretrained_model`，见
-[部署策略](deployment.md)。
+下一步见[部署策略](deployment.md)。模型实际学习的 action 表示见
+[Action Space](planar-relative-root-actions.md)。

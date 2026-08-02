@@ -1,20 +1,15 @@
 # 部署策略
 
-策略服务运行在主机工作站；Teleopit 运行在机器人 onboard 计算机。两个项目使用独立环境，
-只通过 ZeroMQ/msgpack 通信。
+策略服务运行在主机工作站，机器人端运行 Teleopit。两边通过 ZeroMQ 连接，不需要共享
+Python 环境。
 
-部署顺序是：先用 ReplayPolicy 验证完整链路，再加载训练得到的 checkpoint。
+建议先回放一条 dataset，确认网络和机器人侧执行正常，再加载训练好的模型。开始前请先按
+[README](../README.md#安装) 安装对应依赖。
 
-## 1. 验证 ReplayPolicy
+## 1. 启动 ReplayPolicy
 
-安装数据与服务依赖：
-
-```bash
-uv sync --extra dataset --extra dev
-source .venv/bin/activate
-```
-
-回放一条转换后的 episode：
+ReplayPolicy 不运行模型，而是依次发送 dataset 中已经记录好的 action。它适合用来检查从
+主机到机器人的整条链路。
 
 ```bash
 python scripts/run_policy_server.py \
@@ -24,49 +19,15 @@ python scripts/run_policy_server.py \
   --episode 0 \
   --start-frame 0 \
   --chunk-size 15 \
-  --bind tcp://127.0.0.1:5555
-```
-
-ReplayPolicy 按顺序返回 dataset 中的 canonical action。`--chunk-size` 必须在 1 到 50
-之间；episode 最后一段可以更短，耗尽后由 onboard 发起新的 `reset`。
-
-主机与 onboard 分离时，将 `--bind` 改为主机的机器人网地址，或使用
-`tcp://0.0.0.0:5555`。该服务没有认证和加密，只应在可信局域网内开放端口。
-
-## 2. 部署 checkpoint
-
-ACT 环境：
-
-```bash
-uv sync --extra dataset --extra train --extra dev
-```
-
-GR00T N1.7 环境：
-
-```bash
-uv sync --extra dataset --extra train --extra groot --extra dev
-```
-
-加载[训练](training-entrypoint.md)生成的最终 checkpoint：
-
-```bash
-python scripts/run_policy_server.py \
-  --backend lerobot \
-  --checkpoint /path/to/checkpoints/last/pretrained_model \
-  --device cuda \
   --bind tcp://0.0.0.0:5555
 ```
 
-checkpoint 必须包含 `config.json`、`model.safetensors`、pre/postprocessor 配置和
-`policy_manifest.json`。服务会在加载权重前检查 LeRobot 版本、policy 类型、输入输出维度、
-horizon 和 processor。请求 CUDA 但 CUDA 不可用时会直接失败，不会回退到 CPU。
+`--episode` 和 `--start-frame` 决定从哪里开始回放，`--chunk-size` 决定每次发多少帧。
+如果客户端也在本机，可以把 `--bind` 改成 `tcp://127.0.0.1:5555`。
 
-ACT 返回完整的 checkpoint `chunk_size`。GR00T 使用 checkpoint 与 processor 共同支持的
-最大有效 horizon。两者最终都返回相同的 canonical `float32[T,50]` action。
+## 2. 连接 Teleopit onboard
 
-## 3. 启动 Teleopit onboard
-
-在 Teleopit 自己的环境中运行：
+进入机器人端的 Teleopit 仓库和它自己的环境，启动 high-level policy runtime：
 
 ```bash
 python scripts/run/run_high_level_policy_sim2real.py \
@@ -76,25 +37,38 @@ python scripts/run/run_high_level_policy_sim2real.py \
   real_robot.network_interface=eth0
 ```
 
-真机依赖、硬件初始化、安全范围、遥控器操作和 watchdog 行为见 Teleopit 的
+把 `HOST_IP` 换成主机在机器人网络中的 IP。真机启动、安全检查和遥控器操作见 Teleopit 的
 [onboard 部署教程](https://BotRunner64.github.io/Teleopit/zh-Hans/tutorials/high-level-policy-sim2real)。
 
-Teleopit 会在当前 30 Hz action plan 继续执行时异步请求下一份计划，同一时间最多一个请求
-在途。每个 learned-policy response 都从该次 observation 的 source reference pose 独立
-重建；主机不聚合重叠 chunk。何时替换计划、执行多少步、50 Hz 插值和安全限制均由
-onboard 侧负责。
+这里使用的服务没有登录鉴权；`0.0.0.0` 只应绑定在机器人使用的局域网，不要将端口暴露到
+公网。
 
-observation、action layout 和 root pose 重建见
-[Action Space 设计](planar-relative-root-actions.md)。
+## 3. 换成训练好的策略
 
-## 保存诊断数据
+ReplayPolicy 可以正常执行后，停止回放服务，加载训练生成的 `pretrained_model` 目录：
 
-需要排查现场问题时，在任一 server 命令后增加：
+```bash
+python scripts/run_policy_server.py \
+  --backend lerobot \
+  --checkpoint outputs/train/act_my_task/checkpoints/last/pretrained_model \
+  --device cuda \
+  --bind tcp://0.0.0.0:5555
+```
+
+`--checkpoint` 要指向 `pretrained_model` 本身，而不是它上面的 `last` 目录。ACT 和 GR00T
+使用同一个命令；GR00T 环境需要安装 `groot` extra。
+
+Teleopit 会一边执行当前 action plan，一边异步请求下一份计划。重规划频率和计划切换由
+onboard 配置控制，主机端不需要额外设置。坐标系和 action 字段见
+[Action Space](planar-relative-root-actions.md)。
+
+## 记录一次请求
+
+如果需要检查模型实际收到和返回了什么，在 server 命令末尾增加：
 
 ```bash
 --record-dir outputs/policy-recordings
 ```
 
-每次运行会创建独立目录，保存原始 JPEG、43D canonical state、source root pose、最终
-50D response 和 `events.jsonl`。写盘在后台进行，不阻塞策略推理。记录中包含现场画面和
-机器人状态，应按敏感实验数据处理。
+服务会为本次运行创建一个新目录，其中包含相机帧、state、root pose、返回的 action 和
+`events.jsonl`。
